@@ -1,566 +1,770 @@
-const media = [
-  { type: "image", src: "DSC00331.JPG" },
-  { type: "image", src: "IMG_8538.JPEG" },
-  { type: "video", src: "https://pub-f4efca3819cf426cbe600154c2454832.r2.dev/skybox1.mp4", previewStart: 3, previewEnd: 13 },
-  { type: "video", src: "https://pub-f4efca3819cf426cbe600154c2454832.r2.dev/offline%20unagi.mp4", previewEndOffset: 3 },
-  { type: "video", src: "https://pub-f4efca3819cf426cbe600154c2454832.r2.dev/nyc%20sample.mp4" },
+"use strict";
+
+/* ==========================================================================
+   YOUR WORK: edit this list to add, remove, reorder or rename pieces.
+
+   Photos  → put a web-size copy in media/photos/<id>.jpg (≈2400px long side)
+             and a small one in media/thumbs/<id>.jpg (≈480px).
+   Videos  → small looping preview in media/previews/<id>.mp4,
+             posters in media/posters/<id>.jpg and <id>-square.jpg,
+             full 1080p file uploaded to MEDIA_HOST as <id>-1080.mp4.
+             (See MEDIA.md for the exact commands.)
+
+   w / h are the pixel size of the full file (used to size the lightbox
+   before anything has loaded, so the open animation never jumps).
+   ========================================================================== */
+
+// Where the full-length videos live. When you connect a custom domain to R2
+// (e.g. https://media.shotbynoahc.com), change this one line.
+const MEDIA_HOST = "https://pub-f4efca3819cf426cbe600154c2454832.r2.dev";
+
+const WORK = [
+  {
+    id: "skybox", kind: "video", w: 1920, h: 804,
+    title: "James Turrell Skyspace",
+    meta: "Video · Claremont, CA",
+    fallback: "skybox1.mp4",
+  },
+  {
+    id: "beach", kind: "photo", w: 2400, h: 1800,
+    title: "Shoreline",
+    meta: "Photography",
+    alt: "A girl in a blue dress on the beach while two kids play in the sand",
+  },
+  {
+    id: "unagi", kind: "video", w: 1080, h: 1920,
+    title: "Unagi & Nigiri",
+    meta: "Food video · Vertical",
+    fallback: "offline%20unagi.mp4",
+  },
+  {
+    id: "nyc", kind: "video", w: 1920, h: 1080,
+    title: "New York Streets",
+    meta: "Video · New York",
+    fallback: "nyc%20sample.mp4",
+  },
+  {
+    id: "portrait", kind: "photo", w: 2400, h: 1920,
+    title: "Steps",
+    meta: "Portrait photography",
+    alt: "Portrait of a young man in a plaid shirt sitting on concrete steps",
+  },
+  {
+    id: "monkey", kind: "video", w: 1920, h: 1080,
+    title: "Kyoto Monkey Park",
+    meta: "Travel video · Kyoto, Japan",
+    fallback: "monkey.mp4",
+  },
+  {
+    id: "logo", kind: "video", w: 1920, h: 1080,
+    title: "Name in Motion",
+    meta: "Motion design · Logo animation",
+    fallback: "noah%20motion%20logo%201.mp4",
+  },
 ];
 
-const scene         = document.querySelector(".scene");
-const lightbox      = document.getElementById("lightbox");
-const lightboxVideo = document.getElementById("lightboxVideo");
-const lightboxImage = document.getElementById("lightboxImage");
-const lightboxClose   = document.getElementById("lightboxClose");
-const lightboxOverlay = document.getElementById("lightboxOverlay");
-const infoPanel       = document.getElementById("infoPanel");
-const infoContent     = document.getElementById("infoContent");
-const infoOverlay     = document.getElementById("infoOverlay");
+/* ========================================================================== */
 
-const ORBIT_DURATION = 60000 / 0.85; // ~70.6s per orbit (15% slower)
-let hoveredCount  = 0;
-let lightboxOpen  = false; // pauses orbit while media is being viewed
+const items = WORK.map((it, index) => {
+  if (it.kind === "photo") {
+    return { ...it, index, thumb: `media/thumbs/${it.id}.jpg`, full: `media/photos/${it.id}.jpg` };
+  }
+  return {
+    ...it,
+    index,
+    preview:      `media/previews/${it.id}.mp4`,
+    thumb:        `media/posters/${it.id}-square.jpg`,
+    poster:       `media/posters/${it.id}.jpg`,
+    full:         `${MEDIA_HOST}/${it.id}-1080.mp4`,
+    fallbackFull: it.fallback ? `${MEDIA_HOST}/${it.fallback}` : null,
+  };
+});
 
-// Track which wrapper was clicked so close can animate back to it
-let activeWrapper = null;
-let activeCard    = null; // the gallery card element, hidden while lightbox is open
+const $ = (id) => document.getElementById(id);
+const scene         = $("scene");
+const label         = $("centerLabel");
+const aboutLink     = $("aboutLink");
+const indexToggle   = $("indexToggle");
+const indexView     = $("indexView");
+const indexGrid     = $("indexGrid");
+const lightbox      = $("lightbox");
+const lbMedia       = $("lbMedia");
+const lbImage       = $("lightboxImage");
+const lbVideo       = $("lightboxVideo");
+const lbClose       = $("lightboxClose");
+const lbOverlay     = $("lightboxOverlay");
+const lbCaption     = $("lbCaption");
+const lbTitle       = $("lbTitle");
+const lbMeta        = $("lbMeta");
+const lbPrev        = $("lbPrev");
+const lbNext        = $("lbNext");
+const infoPanel     = $("infoPanel");
+const infoContent   = $("infoContent");
+const infoOverlay   = $("infoOverlay");
+const panelClose    = $("panelClose");
+const toast         = $("toast");
 
-// Timeout ID for restoring the open media to flex layout after its animation
-let openRestoreTimeout = null;
+const motionQuery  = window.matchMedia("(prefers-reduced-motion: reduce)");
+const finePointer  = window.matchMedia("(pointer: fine)").matches;
+const saveData     = !!(navigator.connection && navigator.connection.saveData);
+const reduceMotion = () => motionQuery.matches;
+const ms = (n) => (reduceMotion() ? 0 : n);
 
-// Info panel state
-let panelOpen           = false;
-let panelRestoreTimeout = null;
+const EASE_IN_OUT = "cubic-bezier(0.76, 0, 0.24, 1)";
+const EASE_PANEL  = "cubic-bezier(0.4, 0, 0.24, 1)";
+const isMobile = () => window.innerWidth <= 768;
 
-function openLightbox(type, src, wrapperEl) {
-  const cardRect = wrapperEl.getBoundingClientRect();
-  activeWrapper = wrapperEl;
+/* ---------- Building the media cards ---------- */
 
-  const mediaEl = type === "video" ? lightboxVideo : lightboxImage;
-  const otherEl = type === "video" ? lightboxImage : lightboxVideo;
+function buildCardMedia(item, { live }) {
+  const card = document.createElement("span");
+  card.className = "media-card";
 
-  if (type === "video") lightboxVideo.src = src;
-  else lightboxImage.src = src;
+  if (item.kind === "video" && live) {
+    const v = document.createElement("video");
+    v.muted = true;
+    v.loop = true;
+    v.playsInline = true;
+    v.setAttribute("muted", "");
+    v.setAttribute("playsinline", "");
+    v.setAttribute("aria-hidden", "true");
+    v.preload = "auto";
+    v.poster = item.thumb;
+    v.src = item.preview;
+    if (!reduceMotion() && !saveData) v.autoplay = true;
+    card.appendChild(v);
+  } else {
+    const img = document.createElement("img");
+    img.src = item.thumb;
+    img.alt = "";
+    img.decoding = "async";
+    if (!live) img.loading = "lazy";
+    card.appendChild(img);
+  }
+  return card;
+}
 
-  otherEl.classList.remove("active");
-  mediaEl.classList.remove("active");
-  // Clear any leftover styles from a previous open/close animation
-  clearTimeout(openRestoreTimeout);
-  openRestoreTimeout = null;
-  mediaEl.style.transition   = "none";
-  mediaEl.style.transform    = "";
-  mediaEl.style.borderRadius = "";
-  mediaEl.style.position     = "";
-  mediaEl.style.left         = "";
-  mediaEl.style.top          = "";
-  mediaEl.style.width        = "";
-  mediaEl.style.height       = "";
-  mediaEl.style.maxWidth     = "";
-  mediaEl.style.maxHeight    = "";
-  mediaEl.style.objectFit    = "";
-  mediaEl.style.zIndex       = "";
+const orbs = items.map((item, i) => {
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "orb";
+  btn.setAttribute("aria-label", `${item.title}, ${item.meta}`);
+  btn.appendChild(buildCardMedia(item, { live: true }));
 
-  lightboxOpen = true; // freeze orbit so card stays put
+  const tag = document.createElement("span");
+  tag.className = "orb-label";
+  tag.setAttribute("aria-hidden", "true");
+  tag.textContent = item.title;
+  btn.appendChild(tag);
 
-  // Hide the gallery card so the lightbox media appears to BE it expanding
-  activeCard = wrapperEl.querySelector(".media-card");
-  activeCard.style.opacity = "0";
+  btn.addEventListener("click", () => openLightbox(i, "orbit"));
+  btn.addEventListener("pointerenter", (e) => { if (e.pointerType === "mouse") hovered.add(btn); });
+  btn.addEventListener("pointerleave", () => hovered.delete(btn));
+  // Keyboard focus pauses the orbit (so tabbing doesn't chase a moving target)
+  btn.addEventListener("focus", () => { if (btn.matches(":focus-visible")) hovered.add(btn); });
+  btn.addEventListener("blur",  () => hovered.delete(btn));
 
-  // Keep media invisible until it's positioned at the card
-  mediaEl.style.opacity = "0";
+  scene.appendChild(btn);
+  setTimeout(() => btn.classList.add("ready"), 120 + i * 70);
+  return btn;
+});
 
-  // Show lightbox (transparent — overlay fades in separately)
-  lightbox.classList.add("active");
-  mediaEl.classList.add("active");
+const tiles = items.map((item, i) => {
+  const li = document.createElement("li");
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "index-item";
+  btn.appendChild(buildCardMedia(item, { live: false }));
+  const text = document.createElement("span");
+  text.innerHTML = `<span class="index-title"></span><span class="index-meta"></span>`;
+  text.querySelector(".index-title").textContent = item.title;
+  text.querySelector(".index-meta").textContent = item.meta;
+  text.querySelector(".index-meta").style.display = "block";
+  btn.appendChild(text);
+  btn.addEventListener("click", () => openLightbox(i, "index"));
+  li.appendChild(btn);
+  indexGrid.appendChild(li);
+  return btn;
+});
 
-  requestAnimationFrame(() => {
-    let fr = mediaEl.getBoundingClientRect();
+/* ---------- Orbit ---------- */
 
-    // For videos the lightbox element may not have its metadata loaded yet and
-    // the browser can report a wrong default size (e.g. 300×150) in this first
-    // frame. The preview card video is already playing, so its videoWidth /
-    // videoHeight are always accurate — use those to compute exactly where the
-    // lightbox video will settle once it finishes loading.
-    if (type === "video") {
-      const previewVid = wrapperEl.querySelector("video");
-      if (previewVid && previewVid.videoWidth > 0) {
-        const vw = previewVid.videoWidth;
-        const vh = previewVid.videoHeight;
-        const fitScale = Math.min(
-          (window.innerWidth  * 0.9) / vw,
-          (window.innerHeight * 0.9) / vh
-        );
-        const natW = vw * fitScale;
-        const natH = vh * fitScale;
-        fr = {
-          width:  natW,
-          height: natH,
-          left:   (window.innerWidth  - natW) / 2,
-          top:    (window.innerHeight - natH) / 2,
-        };
-      }
+const hovered = new Set();
+let phase = 0;       // 0..1 around the ring
+let timeAcc = 0;     // drives the gentle wobble
+let speed = reduceMotion() ? 0 : 1;
+let lastFrame = null;
+const ORBIT_MS = 60000 / 0.85;   // ~70s per lap
+
+let geo = null;      // cached layout for the current window size
+
+function ellipsePerimeter(a, b) {
+  const h = ((a - b) ** 2) / ((a + b) ** 2);
+  return Math.PI * (a + b) * (1 + (3 * h) / (10 + Math.sqrt(4 - 3 * h)));
+}
+
+// Table so cards are spaced evenly by distance along the ellipse, not by angle.
+// (Equal angles bunch cards together at the narrow ends of a tall ellipse.)
+function buildArcTable(a, b, N = 720) {
+  const cum = new Float64Array(N + 1);
+  let px = a, py = 0;
+  for (let k = 1; k <= N; k++) {
+    const t = (k / N) * Math.PI * 2;
+    const x = a * Math.cos(t), y = b * Math.sin(t);
+    cum[k] = cum[k - 1] + Math.hypot(x - px, y - py);
+    px = x; py = y;
+  }
+  const total = cum[N];
+  return (u) => {
+    const target = u * total;
+    let lo = 0, hi = N;
+    while (hi - lo > 1) {
+      const mid = (lo + hi) >> 1;
+      if (cum[mid] < target) lo = mid; else hi = mid;
     }
+    const f = (target - cum[lo]) / (cum[hi] - cum[lo] || 1);
+    return ((lo + f) / N) * Math.PI * 2;
+  };
+}
 
-    if (fr.width > 0 && fr.height > 0) {
-      const ease = "cubic-bezier(0.76, 0, 0.24, 1)";
+function computeGeometry() {
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const mobile = vw <= 768;
+  const n = items.length;
 
-      // Pin media at the card's circle position (matches the preview)
-      mediaEl.style.position     = "fixed";
-      mediaEl.style.left         = cardRect.left   + "px";
-      mediaEl.style.top          = cardRect.top    + "px";
-      mediaEl.style.width        = cardRect.width  + "px";
-      mediaEl.style.height       = cardRect.height + "px";
-      mediaEl.style.maxWidth     = "none";
-      mediaEl.style.maxHeight    = "none";
-      mediaEl.style.objectFit    = "cover";
-      mediaEl.style.zIndex       = "101";
-      mediaEl.style.borderRadius = "50%";
+  const lw = label.offsetWidth / 2;
+  const lh = label.offsetHeight / 2;
+  const edge = mobile ? 10 : 16;
+  const top  = mobile ? 58 : 24;        // keep clear of the top bar
 
-      void mediaEl.offsetHeight; // commit starting state
+  const radiiFor = (card) => {
+    const half = card / 2;
+    const maxA = vw / 2 - half - edge;
+    const maxB = vh / 2 - half - top;
+    const minA = lw + half + 8;
+    const minB = lh + half + 8;
+    let a = maxA * (mobile ? 0.97 : 0.86);
+    let b = maxB * 0.9;
+    if (!mobile) a = Math.min(a, b * 1.5);   // not too stretched on wide screens
+    a = Math.min(Math.max(a, minA), Math.max(maxA, minA));
+    b = Math.min(Math.max(b, minB), Math.max(maxB, minB));
+    return { a, b, maxA: Math.max(maxA, a), maxB: Math.max(maxB, b) };
+  };
 
-      // Reveal and animate to final natural size / rounded rect
-      mediaEl.style.opacity    = "1";
-      mediaEl.style.transition = [
-        `left 0.65s ${ease}`,
-        `top 0.65s ${ease}`,
-        `width 0.65s ${ease}`,
-        `height 0.65s ${ease}`,
-        `border-radius 0.55s ${ease}`,
-      ].join(", ");
+  // Shrink cards if there's too much work to fit on one ring.
+  const base = mobile ? 92 : Math.min(180, Math.max(130, Math.min(vw, vh) * 0.2));
+  const floor = mobile ? 64 : 110;
+  let card = base;
+  let r = radiiFor(card);
+  for (let k = 0; k < 3; k++) {
+    const fit = ellipsePerimeter(r.a, r.b) / (n * 1.18);
+    if (fit >= card) break;
+    card = Math.max(floor, Math.floor(fit));
+    r = radiiFor(card);
+  }
 
-      mediaEl.style.left         = fr.left   + "px";
-      mediaEl.style.top          = fr.top    + "px";
-      mediaEl.style.width        = fr.width  + "px";
-      mediaEl.style.height       = fr.height + "px";
-      mediaEl.style.borderRadius = "10px";
+  scene.style.setProperty("--card", card + "px");
+  return { vw, vh, mobile, card, ...r, arc: buildArcTable(r.a, r.b) };
+}
 
-      lightboxOverlay.style.opacity = "1";
+function animate(ts) {
+  const delta = lastFrame == null ? 0 : Math.min(ts - lastFrame, 100);
+  lastFrame = ts;
+  if (!geo || geo.vw !== window.innerWidth || geo.vh !== window.innerHeight) geo = computeGeometry();
 
-      if (type === "video") setTimeout(() => lightboxVideo.play(), 260);
+  const paused = hovered.size > 0 || lb.open || lb.closing || indexOpen || document.hidden || reduceMotion();
+  const target = paused ? 0 : 1;
+  speed += (target - speed) * (reduceMotion() ? 1 : 0.035);
+  phase   = (phase + (delta * speed) / ORBIT_MS) % 1;
+  timeAcc += delta * speed;
 
-      // Restore to natural flex layout after animation completes
-      openRestoreTimeout = setTimeout(() => {
-        openRestoreTimeout = null;
-        mediaEl.style.transition   = "";
-        mediaEl.style.position     = "";
-        mediaEl.style.left         = "";
-        mediaEl.style.top          = "";
-        mediaEl.style.width        = "";
-        mediaEl.style.height       = "";
-        mediaEl.style.maxWidth     = "";
-        mediaEl.style.maxHeight    = "";
-        mediaEl.style.objectFit    = "";
-        mediaEl.style.zIndex       = "";
-        mediaEl.style.borderRadius = "";
-      }, 700);
+  const n = items.length;
+  const { a, b, maxA, maxB, card, mobile } = geo;
+  const wobbleAmt = mobile ? 0.03 : 0.06;
+  const half = card / 2;
+  const lr = label.getBoundingClientRect();
+  let under = false;
 
-    } else {
-      // Fallback: dimensions not available yet, just show
-      mediaEl.style.opacity         = "1";
-      lightboxOverlay.style.opacity = "1";
-      if (type === "video") setTimeout(() => lightboxVideo.play(), 260);
+  for (let i = 0; i < n; i++) {
+    const theta = geo.arc(((i / n) + phase) % 1);
+    const wob   = 1 + wobbleAmt * Math.sin(timeAcc * 0.000238 + i * 1.7);
+    const drift = (mobile ? 0.02 : 0.04) * Math.sin(timeAcc * 0.0004335 + i * 2.4);
+    const ra = Math.min(a * wob, maxA);
+    const rb = Math.min(b * wob, maxB - b * Math.abs(drift));
+    const x = Math.cos(theta) * ra;
+    const y = Math.sin(theta) * rb + drift * rb;
+    orbs[i].style.transform = `translate(calc(-50% + ${x.toFixed(2)}px), calc(-50% + ${y.toFixed(2)}px))`;
+
+    if (!under) {
+      const cx = geo.vw / 2 + x, cy = geo.vh / 2 + y;
+      under = cx - half < lr.right && cx + half > lr.left && cy - half < lr.bottom && cy + half > lr.top;
     }
-  });
+  }
+  label.classList.toggle("media-under", under);
+  requestAnimationFrame(animate);
+}
+requestAnimationFrame(animate);
+window.addEventListener("resize", () => { geo = null; });
+
+/* ---------- Preview playback ---------- */
+
+function previewVideos() {
+  return orbs.map((o) => o.querySelector("video")).filter(Boolean);
+}
+function pausePreviews() { previewVideos().forEach((v) => v.pause()); }
+function resumePreviews() {
+  if (reduceMotion() || saveData || indexOpen || lb.open || document.hidden) return;
+  previewVideos().forEach((v) => v.play().catch(() => {}));
+}
+document.addEventListener("visibilitychange", () => (document.hidden ? pausePreviews() : resumePreviews()));
+motionQuery.addEventListener?.("change", () => (reduceMotion() ? pausePreviews() : resumePreviews()));
+
+/* ---------- Lightbox ---------- */
+
+const lb = { open: false, closing: false, busy: false, index: -1, mode: "orbit", settleTimer: null, closeTimer: null };
+
+function sourceEl(i, mode) { return mode === "index" ? tiles[i] : orbs[i]; }
+function sourceCard(i, mode) { return sourceEl(i, mode).querySelector(".media-card"); }
+
+function fitRect(item) {
+  const vw = window.innerWidth, vh = window.innerHeight;
+  const mobile = vw <= 768;
+  const topSpace    = mobile ? 64 : 72;
+  const bottomSpace = mobile ? 104 : 112;
+  const side        = mobile ? 12 : 72;
+  const maxW = vw - side * 2;
+  const maxH = Math.max(120, vh - topSpace - bottomSpace);
+  const s = Math.min(maxW / item.w, maxH / item.h);
+  const width = Math.round(item.w * s), height = Math.round(item.h * s);
+  return {
+    left: Math.round((vw - width) / 2),
+    top: Math.round(topSpace + (maxH - height) / 2),
+    width, height,
+  };
+}
+
+function setRect(el, r) {
+  el.style.left = r.left + "px";
+  el.style.top = r.top + "px";
+  el.style.width = r.width + "px";
+  el.style.height = r.height + "px";
+}
+
+function transitionRect(el, rect, radius, duration) {
+  el.style.transition = duration
+    ? ["left", "top", "width", "height"].map((p) => `${p} ${duration}ms ${EASE_IN_OUT}`)
+        .concat(`border-radius ${Math.round(duration * 0.85)}ms ${EASE_IN_OUT}`).join(", ")
+    : "none";
+  setRect(el, rect);
+  el.style.borderRadius = radius;
+}
+
+function placeCaption(rect) {
+  lbCaption.style.top = rect.top + rect.height + 14 + "px";
+}
+
+function fillCaption(item) {
+  lbTitle.textContent = item.title;
+  lbMeta.textContent = `${item.meta}  ·  ${item.index + 1} / ${items.length}`;
+}
+
+function loadMedia(item) {
+  lbVideo.pause();
+  if (item.kind === "video") {
+    lbImage.classList.remove("active");
+    lbImage.removeAttribute("src");
+    lbVideo.poster = item.poster;
+    lbVideo.dataset.fallback = item.fallbackFull || "";
+    lbVideo.src = item.full;
+    lbVideo.classList.add("active");
+    lbVideo.setAttribute("aria-label", item.title);
+  } else {
+    lbVideo.classList.remove("active");
+    lbVideo.removeAttribute("src");
+    lbVideo.removeAttribute("poster");
+    lbVideo.load();
+    lbImage.alt = item.alt || item.title;
+    // Show the already-loaded thumbnail instantly, then swap in the full photo.
+    lbImage.src = item.thumb;
+    const full = new Image();
+    full.onload = () => { if (items[lb.index] === item) lbImage.src = item.full; };
+    full.src = item.full;
+    lbImage.classList.add("active");
+  }
+}
+
+// If the 1080p copy isn't on the server yet, fall back to the original upload.
+lbVideo.addEventListener("error", () => {
+  const fb = lbVideo.dataset.fallback;
+  if (fb && lbVideo.src !== fb) {
+    lbVideo.dataset.fallback = "";
+    lbVideo.src = fb;
+    if (lightbox.classList.contains("settled")) playLightboxVideo();
+  }
+});
+
+function playLightboxVideo() {
+  if (!lbVideo.classList.contains("active")) return;
+  lbVideo.muted = false;
+  lbVideo.play().catch(() => { lbVideo.muted = true; lbVideo.play().catch(() => {}); });
+}
+
+function openLightbox(i, mode) {
+  if (lb.open || lb.closing) return;
+  const item = items[i];
+  lb.open = true;
+  lb.index = i;
+  lb.mode = mode;
+  clearTimeout(lb.settleTimer);
+
+  pausePreviews();
+  hovered.clear();
+  loadMedia(item);
+  fillCaption(item);
+
+  const from = sourceCard(i, mode).getBoundingClientRect();
+  const to = fitRect(item);
+  placeCaption(to);
+
+  lightbox.hidden = false;
+  lightbox.classList.remove("settled", "open");
+  transitionRect(lbMedia, from, "50%", 0);
+  sourceCard(i, mode).style.opacity = "0";
+  document.body.classList.add("lb-open");
+  void lbMedia.offsetWidth; // commit start position
+
+  const dur = ms(650);
+  lightbox.classList.add("open");
+  transitionRect(lbMedia, to, "10px", dur);
+
+  lb.settleTimer = setTimeout(() => {
+    lightbox.classList.add("settled");
+    playLightboxVideo();
+  }, dur);
+
+  lbClose.focus({ preventScroll: true });
+  history.replaceState(null, "", "#" + item.id);
 }
 
 function closeLightbox() {
-  lightboxVideo.pause();
+  if (!lb.open) return;
+  lb.open = false;
+  lb.closing = true;
+  clearTimeout(lb.settleTimer);
+  lbVideo.pause();
 
-  // Cancel any pending open-animation restore so it doesn't clobber cleanup
-  clearTimeout(openRestoreTimeout);
-  openRestoreTimeout = null;
+  const card = sourceCard(lb.index, lb.mode);
+  const returnTo = sourceEl(lb.index, lb.mode);
+  lightbox.classList.remove("settled", "open");
 
-  const mediaEl   = lightboxVideo.classList.contains("active") ? lightboxVideo : lightboxImage;
-  const mediaRect = mediaEl.getBoundingClientRect();
-  const cardRect  = activeWrapper ? activeWrapper.getBoundingClientRect() : null;
+  const dur = ms(500);
+  transitionRect(lbMedia, card.getBoundingClientRect(), "50%", dur);
 
-  // Fade overlay out
-  lightboxOverlay.style.opacity = "0";
+  clearTimeout(lb.closeTimer);
+  lb.closeTimer = setTimeout(() => {
+    // Card reappears and the lightbox hides in the same frame, so there's no gap
+    card.style.opacity = "";
+    lightbox.hidden = true;
+    lbVideo.removeAttribute("src");
+    lbVideo.load();
+    lbImage.removeAttribute("src");
+    lbMedia.classList.remove("swap");
+    document.body.classList.remove("lb-open");
+    lb.closing = false;
+    resumePreviews();
+    returnTo.focus({ preventScroll: true });
+  }, dur + 20);
 
-  if (cardRect && mediaRect.width > 0) {
-    const ease = "cubic-bezier(0.76, 0, 0.24, 1)";
-
-    // Pull the element out of the flex flow and pin it at its current
-    // screen position. Animating width/height instead of scale means the
-    // image crops to the card's 3:2 ratio as it shrinks rather than squishing,
-    // so there's no aspect-ratio snap when it lands on the card.
-    mediaEl.style.position  = "fixed";
-    mediaEl.style.left      = mediaRect.left   + "px";
-    mediaEl.style.top       = mediaRect.top    + "px";
-    mediaEl.style.width     = mediaRect.width  + "px";
-    mediaEl.style.height    = mediaRect.height + "px";
-    mediaEl.style.maxWidth  = "none";
-    mediaEl.style.maxHeight = "none";
-    mediaEl.style.objectFit = "cover";
-    mediaEl.style.zIndex    = "101";
-
-    void mediaEl.offsetHeight; // commit starting state before transition
-
-    mediaEl.style.transition = [
-      `left 0.5s ${ease}`,
-      `top 0.5s ${ease}`,
-      `width 0.5s ${ease}`,
-      `height 0.5s ${ease}`,
-      `border-radius 0.45s ${ease}`,
-    ].join(", ");
-
-    mediaEl.style.left         = cardRect.left   + "px";
-    mediaEl.style.top          = cardRect.top    + "px";
-    mediaEl.style.width        = cardRect.width  + "px";
-    mediaEl.style.height       = cardRect.height + "px";
-    mediaEl.style.borderRadius = "50%";
-  }
-
-  const delay = cardRect && mediaRect.width > 0 ? 520 : 0;
-  setTimeout(() => {
-    // Show the gallery card one frame before hiding the lightbox so
-    // there's no gap — the card sits under the shrunk media, then takes its place
-    if (activeCard) { activeCard.style.opacity = ""; }
-
-    requestAnimationFrame(() => {
-      lightbox.classList.remove("active");
-      mediaEl.style.transition   = "";
-      mediaEl.style.transform    = "";
-      mediaEl.style.borderRadius = "";
-      mediaEl.style.opacity      = "";
-      mediaEl.style.position     = "";
-      mediaEl.style.left         = "";
-      mediaEl.style.top          = "";
-      mediaEl.style.width        = "";
-      mediaEl.style.height       = "";
-      mediaEl.style.maxWidth     = "";
-      mediaEl.style.maxHeight    = "";
-      mediaEl.style.objectFit    = "";
-      mediaEl.style.zIndex       = "";
-      lightboxVideo.src = "";
-      lightboxVideo.classList.remove("active");
-      lightboxImage.src = "";
-      lightboxImage.classList.remove("active");
-      activeCard    = null;
-      activeWrapper = null;
-      lightboxOpen  = false;
-    });
-  }, delay);
+  history.replaceState(null, "", location.pathname + location.search);
 }
 
-const cards = [];
+function step(dir) {
+  if (!lb.open || lb.busy) return;
+  lb.busy = true;
+  const next = (lb.index + dir + items.length) % items.length;
+  const fade = ms(180);
 
-media.forEach((item, i) => {
-  const wrapper = document.createElement("div");
-  wrapper.className = "card-wrapper";
+  lightbox.classList.remove("settled");
+  lbMedia.classList.add("swap");
 
-  const card = document.createElement("div");
-  card.className = "media-card";
+  setTimeout(() => {
+    if (!lb.open) { lb.busy = false; return; }   // closed mid-switch
+    sourceCard(lb.index, lb.mode).style.opacity = "";
+    lb.index = next;
+    const item = items[next];
+    sourceCard(next, lb.mode).style.opacity = "0";
 
-  if (item.type === "video") {
-    const videoPath = item.src;
-    const previewStart     = item.previewStart ?? 0;
-    let previewEnd         = item.previewEnd ?? null;
-    const previewEndOffset = item.previewEndOffset ?? null;
-    const hasPreviewWindow = item.previewEnd != null || previewEndOffset != null;
+    loadMedia(item);
+    fillCaption(item);
+    const r = fitRect(item);
+    transitionRect(lbMedia, r, "10px", 0);
+    placeCaption(r);
+    void lbMedia.offsetWidth;
 
-    const vid = document.createElement("video");
-    vid.src         = videoPath;
-    vid.muted       = true;
-    vid.loop        = !hasPreviewWindow;
-    vid.playsInline = true;
-    vid.autoplay    = true;
-    vid.style.cssText = "width:100%;height:100%;object-fit:cover;display:none;";
+    lbMedia.style.transition = `opacity ${fade}ms ease`;
+    lbMedia.classList.remove("swap");
+    lightbox.classList.add("settled");
+    playLightboxVideo();
+    history.replaceState(null, "", "#" + item.id);
+    setTimeout(() => { lb.busy = false; }, fade);
+  }, fade);
+}
 
-    wrapper.style.pointerEvents = "none";
+lbClose.addEventListener("click", closeLightbox);
+lbOverlay.addEventListener("click", closeLightbox);
+lbPrev.addEventListener("click", () => step(-1));
+lbNext.addEventListener("click", () => step(1));
+lbImage.addEventListener("click", closeLightbox);
 
-    let videoShown = false;
-    const showVideo = () => {
-      if (videoShown) return;
-      videoShown = true;
-      vid.style.display = "block";
-      wrapper.style.pointerEvents = "";
-    };
-
-    vid.addEventListener("loadedmetadata", () => {
-      if (previewEndOffset !== null && vid.duration) {
-        previewEnd = vid.duration - previewEndOffset;
-      }
-      vid.currentTime = previewStart;
-    });
-    vid.addEventListener("timeupdate", () => {
-      if (!vid.seeking && vid.currentTime >= previewStart) showVideo();
-      if (previewEnd !== null && vid.currentTime >= previewEnd) vid.currentTime = previewStart;
-    });
-
-    card.appendChild(vid);
-    card.addEventListener("click", () => openLightbox("video", videoPath, wrapper));
-
-  } else if (item.type === "image") {
-    const img = document.createElement("img");
-    img.src = `images/${item.src}`;
-    img.alt = "";
-    card.appendChild(img);
-    card.addEventListener("click", () => openLightbox("image", `images/${item.src}`, wrapper));
-  }
-
-  wrapper.appendChild(card);
-  scene.appendChild(wrapper);
-
-  const state = {
-    wrapper,
-    angleAccum: (i / media.length) * Math.PI * 2,
-    timeAccum: 0,
-    speed: 1,
-    x: 0,
-    y: 0,
-  };
-
-  wrapper.addEventListener("mouseenter", () => { hoveredCount++; });
-  wrapper.addEventListener("mouseleave", () => { hoveredCount--; });
-
-  cards.push(state);
+window.addEventListener("resize", () => {
+  if (!lb.open || lb.busy) return;
+  const r = fitRect(items[lb.index]);
+  transitionRect(lbMedia, r, "10px", 0);
+  placeCaption(r);
 });
 
-const label = document.querySelector(".centerLabel");
-let lastFrame = null;
+// Swipe left/right to browse, swipe down to close (touch).
+(() => {
+  let sx = 0, sy = 0, tracking = false;
+  lightbox.addEventListener("touchstart", (e) => {
+    if (e.touches.length !== 1) { tracking = false; return; }
+    const t = e.touches[0];
+    // Leave the video's own control bar alone
+    if (e.target === lbVideo) {
+      const r = lbVideo.getBoundingClientRect();
+      if (t.clientY > r.bottom - 56) { tracking = false; return; }
+    }
+    sx = t.clientX; sy = t.clientY; tracking = true;
+  }, { passive: true });
+  lightbox.addEventListener("touchend", (e) => {
+    if (!tracking) return;
+    tracking = false;
+    const t = e.changedTouches[0];
+    const dx = t.clientX - sx, dy = t.clientY - sy;
+    if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.3) step(dx < 0 ? 1 : -1);
+    else if (dy > 90 && dy > Math.abs(dx) * 1.3) closeLightbox();
+  }, { passive: true });
+})();
 
-function animate(timestamp) {
-  const delta = lastFrame ? timestamp - lastFrame : 0;
-  lastFrame = timestamp;
+/* ---------- Index view ---------- */
 
-  const isMobile  = window.innerWidth <= 768;
-  const targetSpeed = (hoveredCount > 0 || lightboxOpen) ? 0 : 1;
+let indexOpen = false;
 
-  const cardHalfW = isMobile ? 55 : 90;
-  const cardHalfH = cardHalfW; // circles are square
-  const minRadius = (isMobile ? 60 : 95) + cardHalfW;
-
-  const edgePad   = 15;
-  const maxXRadius = window.innerWidth  / 2 - cardHalfW - edgePad;
-  const maxYRadius = window.innerHeight / 2 - cardHalfH - edgePad;
-  const driftMax   = 0.055;
-  const wobbleAmt  = 0.08;
-  const ringSpread = isMobile ? 0.06 : 0.08;
-
-  let oldX, oldY;
-  if (isMobile) {
-    oldX = window.innerWidth  * 0.28;
-    oldY = window.innerHeight * 0.22;
+function setIndex(open) {
+  if (open === indexOpen) return;
+  indexOpen = open;
+  indexView.hidden = !open;
+  document.body.classList.toggle("index-open", open);
+  indexToggle.setAttribute("aria-pressed", String(open));
+  indexToggle.textContent = open ? "close index" : "index";
+  if (open) {
+    pausePreviews();
+    indexView.scrollTop = 0;
+    tiles[0].focus({ preventScroll: true });
   } else {
-    oldX = Math.min(window.innerWidth * 0.30, window.innerHeight * 0.34);
-    oldY = oldX;
+    resumePreviews();
   }
-  oldX = Math.max(Math.min(oldX, maxXRadius), minRadius);
-  oldY = Math.max(Math.min(oldY, maxYRadius), minRadius);
+}
+indexToggle.addEventListener("click", () => setIndex(!indexOpen));
 
-  const newX = Math.max(maxXRadius * 0.92, minRadius);
-  const newY = Math.max(maxYRadius * 0.92, minRadius);
+/* ---------- About panel (grows out of the center label) ---------- */
 
-  let baseXRadius = (oldX + newX) / 2;
-  let baseYRadius = (oldY + newY) / 2;
+let panelOpen = false;
+let panelTimer = null;
+let panelOpener = null;
 
-  cards.forEach((state, i) => {
-    state.speed += (targetSpeed - state.speed) * 0.035;
+function panelTargetRect() {
+  const vw = window.innerWidth, vh = window.innerHeight;
+  const mobile = vw <= 768;
+  const width = Math.min(vw * (mobile ? 0.92 : 0.82), 460);
 
-    const anglePerMs = (Math.PI * 2) / ORBIT_DURATION;
-    state.angleAccum += anglePerMs * delta * state.speed;
-    state.timeAccum  += delta * state.speed;
+  // Measure the content at its final width so the card fits it exactly.
+  infoPanel.hidden = false;
+  infoPanel.style.transition = "none";
+  infoPanel.style.visibility = "hidden";
+  infoPanel.style.width = width + "px";
+  infoPanel.style.height = "auto";
+  const natural = infoContent.scrollHeight;
+  infoPanel.style.visibility = "";
 
-    const ringT = cards.length > 1 ? i / (cards.length - 1) : 0.5;
-    const ringFactor = 1 - ringSpread / 2 + ringT * ringSpread;
-
-    const wobble = Math.sin(state.timeAccum * 0.000238 + i * 1.7);
-    const drift  = Math.sin(state.timeAccum * 0.0004335 + i * 2.4);
-    const xR = Math.min(
-      Math.max(baseXRadius * ringFactor + wobble * baseXRadius * ringFactor * wobbleAmt, minRadius),
-      maxXRadius
-    );
-    const yR = Math.min(
-      Math.max(baseYRadius * ringFactor + wobble * baseYRadius * ringFactor * wobbleAmt, minRadius),
-      maxYRadius - baseYRadius * ringFactor * driftMax
-    );
-
-    state.x = Math.cos(state.angleAccum) * xR;
-    state.y = Math.sin(state.angleAccum) * yR + drift * yR * driftMax;
-
-    state.wrapper.style.transform =
-      `translate(calc(-50% + ${state.x}px), calc(-50% + ${state.y}px))`;
-  });
-
-  // Shadow on label when a card passes underneath
-  const lr  = label.getBoundingClientRect();
-  const cx  = window.innerWidth  / 2;
-  const cy  = window.innerHeight / 2;
-  const cardW = isMobile ? 110 : 180;
-  const cardH = cardW; // circles are square
-  const anyUnder = cards.some(s => {
-    const l = cx + s.x - cardW / 2, r = cx + s.x + cardW / 2;
-    const t = cy + s.y - cardH / 2, b = cy + s.y + cardH / 2;
-    return l < lr.right && r > lr.left && t < lr.bottom && b > lr.top;
-  });
-  label.classList.toggle("media-under", anyUnder);
-
-  requestAnimationFrame(animate);
+  const height = Math.min(natural, vh * 0.9);
+  return { left: (vw - width) / 2, top: (vh - height) / 2, width, height, scrolls: natural > height };
 }
 
-requestAnimationFrame(animate);
-
-lightboxClose.addEventListener("click", closeLightbox);
-lightbox.addEventListener("click", (e) => { if (e.target === lightbox) closeLightbox(); });
-document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeLightbox(); });
-
-// ---------- Info panel (centerLabel expands into an "About" card) ----------
-
-function openInfoPanel() {
+function openInfoPanel(opener) {
   if (panelOpen) return;
+  if (lb.open) closeLightbox();
   panelOpen = true;
+  panelOpener = opener || label;
+  clearTimeout(panelTimer);
 
-  clearTimeout(panelRestoreTimeout);
-  panelRestoreTimeout = null;
+  const from = label.getBoundingClientRect();
+  const to = panelTargetRect();
 
-  const labelRect = label.getBoundingClientRect();
-
-  const finalW = Math.min(window.innerWidth * 0.82, 480);
-  const finalH = finalW;
-  const finalLeft = (window.innerWidth  - finalW) / 2;
-  const finalTop  = (window.innerHeight - finalH) / 2;
-
-  // Fade the label out first — the CSS transition (opacity 0.25s) makes it
-  // visible; we delay the panel so the fade plays before the box covers it.
   label.style.pointerEvents = "none";
-  label.style.opacity       = "0";
+  label.style.opacity = "0";
+  infoContent.classList.remove("visible");
+  infoPanel.style.overflowY = "hidden";
 
-  setTimeout(() => {
-    if (!panelOpen) return; // guard: user didn't cancel
+  infoPanel.style.transition = "none";
+  setRect(infoPanel, from);
+  infoPanel.style.borderRadius = "999px";
+  void infoPanel.offsetWidth;
 
-    // Pin panel at label's position as a pill
-    infoPanel.style.transition   = "none";
-    infoPanel.style.left         = labelRect.left   + "px";
-    infoPanel.style.top          = labelRect.top    + "px";
-    infoPanel.style.width        = labelRect.width  + "px";
-    infoPanel.style.height       = labelRect.height + "px";
-    infoPanel.style.borderRadius = "999px";
-    infoPanel.classList.add("active");
+  requestAnimationFrame(() => infoOverlay.classList.add("active"));
 
-    requestAnimationFrame(() => {
-      infoOverlay.classList.add("active");
-    });
+  const dur = ms(550);
+  infoPanel.style.transition = dur
+    ? ["left", "top", "width", "height"].map((p) => `${p} ${dur}ms ${EASE_PANEL}`)
+        .concat(`border-radius ${Math.round(dur * 0.87)}ms ${EASE_PANEL}`).join(", ")
+    : "none";
+  setRect(infoPanel, to);
+  infoPanel.style.borderRadius = "20px";
 
-    void infoPanel.offsetHeight; // commit starting state
+  panelTimer = setTimeout(() => {
+    if (!panelOpen) return;
+    infoContent.classList.add("visible");
+    if (to.scrolls) infoPanel.style.overflowY = "auto";
+  }, Math.max(0, dur - 80));
 
-    const ease = "cubic-bezier(0.4, 0, 0.24, 1)";
-    infoPanel.style.transition = [
-      `left 0.55s ${ease}`,
-      `top 0.55s ${ease}`,
-      `width 0.55s ${ease}`,
-      `height 0.55s ${ease}`,
-      `border-radius 0.48s ${ease}`,
-    ].join(", ");
-
-    infoPanel.style.left         = finalLeft + "px";
-    infoPanel.style.top          = finalTop  + "px";
-    infoPanel.style.width        = finalW    + "px";
-    infoPanel.style.height       = finalH    + "px";
-    infoPanel.style.borderRadius = "20px";
-
-    setTimeout(() => {
-      if (panelOpen) infoContent.classList.add("visible");
-    }, 500);
-  }, 80); // brief pause for label fade before panel grows
+  panelClose.focus({ preventScroll: true });
 }
 
 function closeInfoPanel() {
   if (!panelOpen) return;
   panelOpen = false;
+  clearTimeout(panelTimer);
 
-  clearTimeout(panelRestoreTimeout);
-  panelRestoreTimeout = null;
-
-  // Hide content instantly so no text reflow is visible during shrink
-  infoContent.style.transition = "none";
-  infoContent.style.opacity    = "0";
   infoContent.classList.remove("visible");
   infoOverlay.classList.remove("active");
+  infoPanel.scrollTop = 0;
+  infoPanel.style.overflowY = "hidden";
 
-  const labelRect = label.getBoundingClientRect();
-  const ease = "cubic-bezier(0.76, 0, 0.24, 1)";
-
-  infoPanel.style.transition = [
-    `left 0.5s ${ease}`,
-    `top 0.5s ${ease}`,
-    `width 0.5s ${ease}`,
-    `height 0.5s ${ease}`,
-    `border-radius 0.45s ${ease}`,
-  ].join(", ");
-
-  infoPanel.style.left         = labelRect.left   + "px";
-  infoPanel.style.top          = labelRect.top    + "px";
-  infoPanel.style.width        = labelRect.width  + "px";
-  infoPanel.style.height       = labelRect.height + "px";
+  const dur = ms(500);
+  infoPanel.style.transition = dur
+    ? ["left", "top", "width", "height"].map((p) => `${p} ${dur}ms ${EASE_IN_OUT}`)
+        .concat(`border-radius ${Math.round(dur * 0.9)}ms ${EASE_IN_OUT}`).join(", ")
+    : "none";
+  setRect(infoPanel, label.getBoundingClientRect());
   infoPanel.style.borderRadius = "999px";
 
-  panelRestoreTimeout = setTimeout(() => {
-    panelRestoreTimeout = null;
-    infoPanel.classList.remove("active");
-    infoPanel.style.transition       = "";
-    infoPanel.style.left             = "";
-    infoPanel.style.top              = "";
-    infoPanel.style.width            = "";
-    infoPanel.style.height           = "";
-    infoPanel.style.borderRadius     = "";
-    infoContent.style.transition     = "";
-    infoContent.style.opacity        = "";
-    label.style.opacity       = "";
+  panelTimer = setTimeout(() => {
+    infoPanel.hidden = true;
+    infoPanel.removeAttribute("style");
+    label.style.opacity = "";
     label.style.pointerEvents = "";
-  }, 520);
+    (panelOpener || label).focus({ preventScroll: true });
+  }, dur + 20);
 }
 
-// Blob cursor — desktop (pointer: fine) only
-(() => {
-  if (!window.matchMedia("(pointer: fine)").matches) return;
-  const blob = document.getElementById("cursorBlob");
-  if (!blob) return;
+label.addEventListener("click", () => openInfoPanel(label));
+aboutLink.addEventListener("click", () => {
+  if (indexOpen) setIndex(false);
+  openInfoPanel(aboutLink);
+});
+infoOverlay.addEventListener("click", closeInfoPanel);
+panelClose.addEventListener("click", closeInfoPanel);
+window.addEventListener("resize", () => {
+  if (!panelOpen) return;
+  const r = panelTargetRect();
+  infoPanel.style.transition = "none";
+  setRect(infoPanel, r);
+  infoPanel.style.overflowY = r.scrolls ? "auto" : "hidden";
+});
 
-  let mouseX = 0, mouseY = 0;
-  let blobX  = 0, blobY  = 0;
+// Copy email
+let toastTimer = null;
+function showToast(text) {
+  toast.textContent = text;
+  toast.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toast.classList.remove("show"), 1800);
+}
+$("copyEmail").addEventListener("click", async (e) => {
+  const email = e.currentTarget.dataset.email;
+  try {
+    await navigator.clipboard.writeText(email);
+  } catch {
+    const ta = document.createElement("textarea");
+    ta.value = email;
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand("copy");
+    ta.remove();
+  }
+  e.currentTarget.textContent = "Copied";
+  showToast("Email copied");
+  setTimeout(() => { e.currentTarget.textContent = "Copy"; }, 1800);
+});
+
+/* ---------- Keyboard ---------- */
+
+function trapFocus(container, e) {
+  const focusables = [...container.querySelectorAll("button, a[href], video[controls].active")]
+    .filter((el) => !el.hidden && el.offsetParent !== null);
+  if (!focusables.length) return;
+  const first = focusables[0], last = focusables[focusables.length - 1];
+  if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+  else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+  else if (!container.contains(document.activeElement)) { e.preventDefault(); first.focus(); }
+}
+
+document.addEventListener("keydown", (e) => {
+  if (lb.open) {
+    if (e.key === "Escape") closeLightbox();
+    else if (e.key === "ArrowRight") step(1);
+    else if (e.key === "ArrowLeft") step(-1);
+    else if (e.key === "Tab") trapFocus(lightbox, e);
+    return;
+  }
+  if (panelOpen) {
+    if (e.key === "Escape") closeInfoPanel();
+    else if (e.key === "Tab") trapFocus(infoPanel, e);
+    return;
+  }
+  if (indexOpen && e.key === "Escape") setIndex(false);
+});
+
+/* ---------- Deep links: shotbynoahc.com/#kyoto opens that piece ---------- */
+
+window.addEventListener("load", () => {
+  const id = decodeURIComponent(location.hash.slice(1));
+  const i = items.findIndex((it) => it.id === id);
+  if (i >= 0) setTimeout(() => openLightbox(i, "orbit"), 600);
+});
+
+/* ---------- Custom cursor (mouse only) ---------- */
+
+(() => {
+  if (!finePointer) return;
+  const blob = $("cursorBlob");
+  document.body.classList.add("has-blob");
+
+  let mx = 0, my = 0, bx = 0, by = 0, overVideo = false;
   const LERP = 0.45;
 
   document.addEventListener("mousemove", (e) => {
-    mouseX = e.clientX;
-    mouseY = e.clientY;
-    blob.style.opacity = "1";
+    mx = e.clientX; my = e.clientY;
+    blob.style.opacity = overVideo ? "0" : "1";
   });
-
-  document.documentElement.addEventListener("mouseenter", (e) => {
-    blobX = e.clientX;
-    blobY = e.clientY;
-  });
-
-  document.addEventListener("mousedown", (e) => {
-    blobX = e.clientX;
-    blobY = e.clientY;
-  });
-
+  document.documentElement.addEventListener("mouseenter", (e) => { bx = e.clientX; by = e.clientY; });
+  document.addEventListener("mousedown", (e) => { bx = e.clientX; by = e.clientY; });
   document.documentElement.addEventListener("mouseleave", () => { blob.style.opacity = "0"; });
 
-  const interactive = "a, button, .card-wrapper, .centerLabel, .panel-close, .lightbox-close";
+  const interactive = "a, button";
   document.addEventListener("mouseover", (e) => {
-    if (e.target.closest(interactive)) blob.classList.add("expanded");
-  });
-  document.addEventListener("mouseout", (e) => {
-    if (e.target.closest(interactive)) blob.classList.remove("expanded");
+    overVideo = !!e.target.closest(".lightbox video");
+    if (overVideo) blob.style.opacity = "0";
+    blob.classList.toggle("expanded", !!e.target.closest(interactive));
   });
 
   (function tick() {
-    blobX += (mouseX - blobX) * LERP;
-    blobY += (mouseY - blobY) * LERP;
-    blob.style.left = blobX + "px";
-    blob.style.top  = blobY + "px";
+    bx += (mx - bx) * LERP;
+    by += (my - by) * LERP;
+    blob.style.transform = `translate(${bx}px, ${by}px) translate(-50%, -50%)`;
     requestAnimationFrame(tick);
   })();
 })();
-
-label.addEventListener("click", (e) => {
-  e.preventDefault();
-  openInfoPanel();
-});
-infoOverlay.addEventListener("click", closeInfoPanel);
-document.getElementById("panelClose").addEventListener("click", closeInfoPanel);
-document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && panelOpen) closeInfoPanel();
-});
