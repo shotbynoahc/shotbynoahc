@@ -21,40 +21,40 @@ const MEDIA_HOST = "https://pub-f4efca3819cf426cbe600154c2454832.r2.dev";
 const WORK = [
   {
     id: "skybox", kind: "video", w: 1920, h: 804,
-    title: "James Turrell Skyspace",
-    meta: "Video · Claremont, CA",
+    title: "Claremont, California",
+    meta: "Video",
   },
   {
     id: "beach", kind: "photo", w: 2400, h: 1800,
-    title: "Shoreline",
+    title: "Del Mar, California",
     meta: "Photography",
     alt: "A girl in a blue dress on the beach while two kids play in the sand",
   },
   {
     id: "unagi", kind: "video", w: 1080, h: 1920,
-    title: "Unagi & Nigiri",
-    meta: "Food video · Vertical",
+    title: "Food",
+    meta: "Video",
   },
   {
     id: "nyc", kind: "video", w: 1920, h: 1080,
-    title: "New York Streets",
-    meta: "Video · New York",
+    title: "New York City",
+    meta: "Video",
   },
   {
     id: "portrait", kind: "photo", w: 2400, h: 1920,
-    title: "Steps",
-    meta: "Portrait photography",
+    title: "Portrait",
+    meta: "Photography",
     alt: "Portrait of a young man in a plaid shirt sitting on concrete steps",
   },
   {
     id: "monkey", kind: "video", w: 1920, h: 1080,
-    title: "Kyoto Monkey Park",
-    meta: "Travel video · Kyoto, Japan",
+    title: "Kyoto, Japan",
+    meta: "Video",
   },
   {
     id: "logo", kind: "video", w: 1920, h: 1080,
-    title: "Name in Motion",
-    meta: "Motion design · Logo animation",
+    title: "Logo",
+    meta: "Motion design",
   },
 ];
 
@@ -106,6 +106,9 @@ const ms = (n) => (reduceMotion() ? 0 : n);
 
 const EASE_IN_OUT = "cubic-bezier(0.76, 0, 0.24, 1)";
 const EASE_PANEL  = "cubic-bezier(0.4, 0, 0.24, 1)";
+const EASE_SETTLE = "cubic-bezier(0.22, 1, 0.36, 1)";   // quick start, long gentle landing
+const LABEL_SHADOW = "0 4px 24px rgba(0, 0, 0, 0.10)";  // matches .centerLabel
+const PANEL_SHADOW = "0 30px 80px rgba(0, 0, 0, 0.35)"; // matches .info-panel
 const isMobile = () => window.innerWidth <= 768;
 
 /* ---------- Building the media cards ---------- */
@@ -320,6 +323,11 @@ const lb = { open: false, closing: false, busy: false, index: -1, mode: "orbit",
 
 function sourceEl(i, mode) { return mode === "index" ? tiles[i] : orbs[i]; }
 function sourceCard(i, mode) { return sourceEl(i, mode).querySelector(".media-card"); }
+// Orbit cards are circles; index tiles are rounded squares. The lightbox grows
+// out of (and shrinks back into) whichever shape it was opened from.
+function sourceRadius(i, mode) {
+  return mode === "index" ? getComputedStyle(sourceCard(i, mode)).borderRadius : "50%";
+}
 
 function fitRect(item) {
   const vw = window.innerWidth, vh = window.innerHeight;
@@ -412,7 +420,7 @@ function openLightbox(i, mode) {
 
   lightbox.hidden = false;
   lightbox.classList.remove("settled", "open");
-  transitionRect(lbMedia, from, "50%", 0);
+  transitionRect(lbMedia, from, sourceRadius(i, mode), 0);
   sourceCard(i, mode).style.opacity = "0";
   document.body.classList.add("lb-open");
   void lbMedia.offsetWidth; // commit start position
@@ -442,7 +450,7 @@ function closeLightbox() {
   lightbox.classList.remove("settled", "open");
 
   const dur = ms(500);
-  transitionRect(lbMedia, card.getBoundingClientRect(), "50%", dur);
+  transitionRect(lbMedia, card.getBoundingClientRect(), sourceRadius(lb.index, lb.mode), dur);
 
   clearTimeout(lb.closeTimer);
   lb.closeTimer = setTimeout(() => {
@@ -587,23 +595,28 @@ function openInfoPanel(opener) {
 
   label.style.pointerEvents = "none";
   label.style.opacity = "0";
+  infoContent.style.transition = "";
   infoContent.classList.remove("visible");
   infoPanel.style.overflowY = "hidden";
 
+  // Start as an exact copy of the label pill (same corners, same shadow)
   infoPanel.style.transition = "none";
   setRect(infoPanel, from);
-  infoPanel.style.borderRadius = "999px";
+  infoPanel.style.borderRadius = from.height / 2 + "px";
+  infoPanel.style.boxShadow = LABEL_SHADOW;
+  infoPanel.style.opacity = "1";
   void infoPanel.offsetWidth;
 
   requestAnimationFrame(() => infoOverlay.classList.add("active"));
 
   const dur = ms(550);
   infoPanel.style.transition = dur
-    ? ["left", "top", "width", "height"].map((p) => `${p} ${dur}ms ${EASE_PANEL}`)
-        .concat(`border-radius ${Math.round(dur * 0.87)}ms ${EASE_PANEL}`).join(", ")
+    ? ["left", "top", "width", "height", "border-radius", "box-shadow"]
+        .map((p) => `${p} ${dur}ms ${EASE_PANEL}`).join(", ")
     : "none";
   setRect(infoPanel, to);
   infoPanel.style.borderRadius = "20px";
+  infoPanel.style.boxShadow = PANEL_SHADOW;
 
   panelTimer = setTimeout(() => {
     if (!panelOpen) return;
@@ -619,26 +632,44 @@ function closeInfoPanel() {
   panelOpen = false;
   clearTimeout(panelTimer);
 
+  // 1. Fade the text out quickly first, so it never squashes or rewraps
+  //    while the card shrinks.
+  const fade = ms(120);
+  infoContent.style.transition = `opacity ${fade}ms ease`;
   infoContent.classList.remove("visible");
   infoOverlay.classList.remove("active");
-  infoPanel.scrollTop = 0;
   infoPanel.style.overflowY = "hidden";
 
-  const dur = ms(500);
-  infoPanel.style.transition = dur
-    ? ["left", "top", "width", "height"].map((p) => `${p} ${dur}ms ${EASE_IN_OUT}`)
-        .concat(`border-radius ${Math.round(dur * 0.9)}ms ${EASE_IN_OUT}`).join(", ")
-    : "none";
-  setRect(infoPanel, label.getBoundingClientRect());
-  infoPanel.style.borderRadius = "999px";
-
+  // 2. Shrink back into the label with a soft ease-out. Corners and shadow
+  //    ease to the label's exact values, and near the end the card fades
+  //    while the label fades in underneath, so there's no hard swap.
+  const dur = ms(600);
+  const crossfade = ms(220);
   panelTimer = setTimeout(() => {
-    infoPanel.hidden = true;
-    infoPanel.removeAttribute("style");
-    label.style.opacity = "";
-    label.style.pointerEvents = "";
-    (panelOpener || label).focus({ preventScroll: true });
-  }, dur + 20);
+    infoPanel.scrollTop = 0;
+    const to = label.getBoundingClientRect();
+    infoPanel.style.transition = dur
+      ? ["left", "top", "width", "height", "border-radius", "box-shadow"]
+          .map((p) => `${p} ${dur}ms ${EASE_SETTLE}`)
+          .concat(`opacity ${crossfade}ms ease ${dur - crossfade}ms`).join(", ")
+      : "none";
+    setRect(infoPanel, to);
+    infoPanel.style.borderRadius = to.height / 2 + "px";
+    infoPanel.style.boxShadow = LABEL_SHADOW;
+    infoPanel.style.opacity = "0";
+
+    panelTimer = setTimeout(() => {
+      label.style.opacity = "";
+      label.style.pointerEvents = "";
+
+      panelTimer = setTimeout(() => {
+        infoPanel.hidden = true;
+        infoPanel.removeAttribute("style");
+        infoContent.style.transition = "";
+        (panelOpener || label).focus({ preventScroll: true });
+      }, crossfade + 20);
+    }, dur - crossfade);
+  }, fade);
 }
 
 label.addEventListener("click", () => openInfoPanel(label));
