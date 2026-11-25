@@ -23,7 +23,6 @@ const WORK = [
     id: "skybox", kind: "video", w: 1920, h: 804,
     title: "James Turrell Skyspace",
     meta: "Video · Claremont, CA",
-    fallback: "skybox1.mp4",
   },
   {
     id: "beach", kind: "photo", w: 2400, h: 1800,
@@ -35,13 +34,11 @@ const WORK = [
     id: "unagi", kind: "video", w: 1080, h: 1920,
     title: "Unagi & Nigiri",
     meta: "Food video · Vertical",
-    fallback: "offline%20unagi.mp4",
   },
   {
     id: "nyc", kind: "video", w: 1920, h: 1080,
     title: "New York Streets",
     meta: "Video · New York",
-    fallback: "nyc%20sample.mp4",
   },
   {
     id: "portrait", kind: "photo", w: 2400, h: 1920,
@@ -53,13 +50,11 @@ const WORK = [
     id: "monkey", kind: "video", w: 1920, h: 1080,
     title: "Kyoto Monkey Park",
     meta: "Travel video · Kyoto, Japan",
-    fallback: "monkey.mp4",
   },
   {
     id: "logo", kind: "video", w: 1920, h: 1080,
     title: "Name in Motion",
     meta: "Motion design · Logo animation",
-    fallback: "noah%20motion%20logo%201.mp4",
   },
 ];
 
@@ -76,7 +71,6 @@ const items = WORK.map((it, index) => {
     thumb:        `media/posters/${it.id}-square.jpg`,
     poster:       `media/posters/${it.id}.jpg`,
     full:         `${MEDIA_HOST}/${it.id}-1080.mp4`,
-    fallbackFull: it.fallback ? `${MEDIA_HOST}/${it.fallback}` : null,
   };
 });
 
@@ -375,7 +369,6 @@ function loadMedia(item) {
     lbImage.classList.remove("active");
     lbImage.removeAttribute("src");
     lbVideo.poster = item.poster;
-    lbVideo.dataset.fallback = item.fallbackFull || "";
     lbVideo.src = item.full;
     lbVideo.classList.add("active");
     lbVideo.setAttribute("aria-label", item.title);
@@ -393,16 +386,6 @@ function loadMedia(item) {
     lbImage.classList.add("active");
   }
 }
-
-// If the 1080p copy isn't on the server yet, fall back to the original upload.
-lbVideo.addEventListener("error", () => {
-  const fb = lbVideo.dataset.fallback;
-  if (fb && lbVideo.src !== fb) {
-    lbVideo.dataset.fallback = "";
-    lbVideo.src = fb;
-    if (lightbox.classList.contains("settled")) playLightboxVideo();
-  }
-});
 
 function playLightboxVideo() {
   if (!lbVideo.classList.contains("active")) return;

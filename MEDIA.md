@@ -48,15 +48,15 @@ Current host: `https://pub-f4efca3819cf426cbe600154c2454832.r2.dev`. It's set on
 The `r2.dev` address is rate-limited and meant for testing. Connect a custom domain such as
 `media.shotbynoahc.com` (R2 → bucket → Settings → Custom Domains), then change `MEDIA_HOST`.
 
-### Files that should be in the bucket
+### Files in the bucket
 
-| Piece | New 1080p file (upload) | Original upload (fallback) |
+| Piece | File | Size |
 |---|---|---|
-| James Turrell Skyspace | `skybox-1080.mp4` | `skybox1.mp4` (35 MB) |
-| Unagi & Nigiri | `unagi-1080.mp4` | `offline unagi.mp4` (88 MB) |
-| New York Streets | `nyc-1080.mp4` | `nyc sample.mp4` (48 MB) |
-| Name in Motion | `logo-1080.mp4` | `noah motion logo 1.mp4` (3 MB) |
-| Kyoto Monkey Park | `monkey-1080.mp4` | `monkey.mp4` (236 MB, 4K) |
+| James Turrell Skyspace | `skybox-1080.mp4` | 3.9 MB |
+| Unagi & Nigiri | `unagi-1080.mp4` | 17.6 MB |
+| New York Streets | `nyc-1080.mp4` | 4.0 MB |
+| Name in Motion | `logo-1080.mp4` | 1.2 MB |
+| Kyoto Monkey Park | `monkey-1080.mp4` | 15.9 MB |
 
-Until a `-1080` file is uploaded, the site falls back to the original upload, so nothing breaks.
-Once all five are uploaded and working, you can delete the originals from R2.
+The site expects each video at `<MEDIA_HOST>/<id>-1080.mp4`, so keep the names exactly like this.
+Upload a new video before adding it to `WORK`, or its lightbox will show only the poster.
