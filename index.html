@@ -24,12 +24,12 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@300;400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="style.css?v=11" />
 </head>
 <body>
 
   <nav class="topbar" aria-label="Site">
-    <button class="nav-link" id="indexToggle" type="button" aria-pressed="false">index</button>
+    <button class="nav-link" id="indexToggle" type="button" aria-label="Index of all work">index</button>
     <button class="nav-link" id="aboutLink" type="button" aria-haspopup="dialog" aria-controls="infoPanel">about</button>
   </nav>
 
@@ -39,24 +39,21 @@
       <span class="centerLabel-name">shotbynoahc</span>
       <span class="centerLabel-sub">photo · video · motion</span>
     </button>
-    <!-- Orbiting work is added by script.js -->
+    <!-- The work is added by script.js: orbiting bubbles that also form the index grid -->
+    <div class="scene-spacer" id="sceneSpacer" aria-hidden="true"></div>
   </main>
-
-  <!-- Index: every piece in a grid (also the no-motion way to browse) -->
-  <section class="index-view" id="indexView" aria-label="All work" hidden>
-    <ul class="index-grid" id="indexGrid"></ul>
-  </section>
 
   <!-- About panel (grows out of the center label) -->
   <div class="info-overlay" id="infoOverlay"></div>
-  <div class="info-panel" id="infoPanel" role="dialog" aria-modal="true" aria-labelledby="aboutTitle" hidden>
+  <div class="info-panel" id="infoPanel" role="dialog" aria-modal="true" aria-labelledby="aboutTitle" inert>
     <button class="panel-close" id="panelClose" type="button" aria-label="Close">&times;</button>
     <div class="info-content" id="infoContent">
-      <img src="media/headshot.jpg" alt="Portrait of Noah Cowan" class="headshot" width="400" height="400" />
-      <div>
+      <div class="about-id">
+        <img src="media/headshot.jpg" alt="Portrait of Noah Cowan" class="headshot" width="400" height="400" />
         <h2 id="aboutTitle">Noah Cowan</h2>
-        <p class="about-role">Photographer · Videographer · Motion designer</p>
+        <p class="about-role">Photo · Video · Motion design</p>
       </div>
+      <div class="about-body">
       <p class="bio">I shoot portraits, travel and food, and make short-form video and motion graphics, telling a story in a few seconds. I&rsquo;m open to freelance work and creative collaborations. If you have a project in mind, I&rsquo;d love to hear about it.</p>
       <div class="contact">
         <div class="email-row">
@@ -71,6 +68,7 @@
           </svg>
           @shotbynoahc
         </a>
+      </div>
       </div>
     </div>
   </div>
@@ -93,13 +91,12 @@
     </div>
   </div>
 
-  <div class="toast" id="toast" role="status" aria-live="polite"></div>
   <div class="cursor-blob" id="cursorBlob" aria-hidden="true"></div>
 
   <noscript>
     <p class="noscript">This portfolio needs JavaScript. You can also find my work on <a href="https://instagram.com/shotbynoahc">Instagram</a> or email <a href="mailto:mediabync@gmail.com">mediabync@gmail.com</a>.</p>
   </noscript>
 
-  <script src="script.js"></script>
+  <script src="script.js?v=11"></script>
 </body>
 </html>

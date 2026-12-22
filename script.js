@@ -56,6 +56,12 @@ const WORK = [
     title: "Logo",
     meta: "Motion design",
   },
+  {
+    id: "salon", kind: "photo", w: 2000, h: 2000,
+    title: "Salon",
+    meta: "Photography",
+    alt: "Bright, modern hair salon with black styling chairs, a tall mirror and a ring-shaped pendant light",
+  },
 ];
 
 /* ========================================================================== */
@@ -79,8 +85,6 @@ const scene         = $("scene");
 const label         = $("centerLabel");
 const aboutLink     = $("aboutLink");
 const indexToggle   = $("indexToggle");
-const indexView     = $("indexView");
-const indexGrid     = $("indexGrid");
 const lightbox      = $("lightbox");
 const lbMedia       = $("lbMedia");
 const lbImage       = $("lightboxImage");
@@ -93,10 +97,8 @@ const lbMeta        = $("lbMeta");
 const lbPrev        = $("lbPrev");
 const lbNext        = $("lbNext");
 const infoPanel     = $("infoPanel");
-const infoContent   = $("infoContent");
 const infoOverlay   = $("infoOverlay");
 const panelClose    = $("panelClose");
-const toast         = $("toast");
 
 const motionQuery  = window.matchMedia("(prefers-reduced-motion: reduce)");
 const finePointer  = window.matchMedia("(pointer: fine)").matches;
@@ -104,20 +106,15 @@ const saveData     = !!(navigator.connection && navigator.connection.saveData);
 const reduceMotion = () => motionQuery.matches;
 const ms = (n) => (reduceMotion() ? 0 : n);
 
-const EASE_IN_OUT = "cubic-bezier(0.76, 0, 0.24, 1)";
-const EASE_PANEL  = "cubic-bezier(0.4, 0, 0.24, 1)";
-const EASE_SETTLE = "cubic-bezier(0.22, 1, 0.36, 1)";   // quick start, long gentle landing
-const LABEL_SHADOW = "0 4px 24px rgba(0, 0, 0, 0.10)";  // matches .centerLabel
-const PANEL_SHADOW = "0 30px 80px rgba(0, 0, 0, 0.35)"; // matches .info-panel
-const isMobile = () => window.innerWidth <= 768;
+const EASE_LIGHTBOX = "cubic-bezier(0.65, 0, 0.12, 1)";
 
 /* ---------- Building the media cards ---------- */
 
-function buildCardMedia(item, { live }) {
+function buildCardMedia(item) {
   const card = document.createElement("span");
   card.className = "media-card";
 
-  if (item.kind === "video" && live) {
+  if (item.kind === "video") {
     const v = document.createElement("video");
     v.muted = true;
     v.loop = true;
@@ -125,6 +122,7 @@ function buildCardMedia(item, { live }) {
     v.setAttribute("muted", "");
     v.setAttribute("playsinline", "");
     v.setAttribute("aria-hidden", "true");
+    v.tabIndex = -1;
     v.preload = "auto";
     v.poster = item.thumb;
     v.src = item.preview;
@@ -135,7 +133,7 @@ function buildCardMedia(item, { live }) {
     img.src = item.thumb;
     img.alt = "";
     img.decoding = "async";
-    if (!live) img.loading = "lazy";
+    img.draggable = false;
     card.appendChild(img);
   }
   return card;
@@ -146,54 +144,55 @@ const orbs = items.map((item, i) => {
   btn.type = "button";
   btn.className = "orb";
   btn.setAttribute("aria-label", `${item.title}, ${item.meta}`);
-  btn.appendChild(buildCardMedia(item, { live: true }));
+  btn.appendChild(buildCardMedia(item));
 
-  const tag = document.createElement("span");
-  tag.className = "orb-label";
-  tag.setAttribute("aria-hidden", "true");
-  tag.textContent = item.title;
-  btn.appendChild(tag);
+  // Title: on hover in the orbit, always (with the medium) in the index.
+  const text = document.createElement("span");
+  text.className = "orb-text";
+  text.setAttribute("aria-hidden", "true");
+  for (const [cls, value] of [["orb-title", item.title], ["orb-meta", item.meta]]) {
+    const el = document.createElement("span");
+    el.className = cls;
+    el.textContent = value;
+    text.appendChild(el);
+  }
+  btn.appendChild(text);
 
-  btn.addEventListener("click", () => openLightbox(i, "orbit"));
-  btn.addEventListener("pointerenter", (e) => { if (e.pointerType === "mouse") hovered.add(btn); });
+  btn.addEventListener("click", () => openLightbox(i));
+  btn.addEventListener("pointerenter", (e) => {
+    warm(item);
+    if (e.pointerType === "mouse") hovered.add(btn);
+  });
   btn.addEventListener("pointerleave", () => hovered.delete(btn));
   // Keyboard focus pauses the orbit (so tabbing doesn't chase a moving target)
   btn.addEventListener("focus", () => { if (btn.matches(":focus-visible")) hovered.add(btn); });
   btn.addEventListener("blur",  () => hovered.delete(btn));
 
   scene.appendChild(btn);
-  setTimeout(() => btn.classList.add("ready"), 120 + i * 70);
   return btn;
 });
 
-const tiles = items.map((item, i) => {
-  const li = document.createElement("li");
-  const btn = document.createElement("button");
-  btn.type = "button";
-  btn.className = "index-item";
-  btn.appendChild(buildCardMedia(item, { live: false }));
-  const text = document.createElement("span");
-  text.innerHTML = `<span class="index-title"></span><span class="index-meta"></span>`;
-  text.querySelector(".index-title").textContent = item.title;
-  text.querySelector(".index-meta").textContent = item.meta;
-  text.querySelector(".index-meta").style.display = "block";
-  btn.appendChild(text);
-  btn.addEventListener("click", () => openLightbox(i, "index"));
-  li.appendChild(btn);
-  indexGrid.appendChild(li);
-  return btn;
-});
+// Fetch what the lightbox shows first, so opening a piece never flashes empty.
+const warmed = new Set();
+function warm(item) {
+  if (warmed.has(item.id)) return;
+  warmed.add(item.id);
+  new Image().src = item.kind === "photo" ? item.full : item.poster;
+}
 
-/* ---------- Orbit ---------- */
+/* ---------- Layout ----------
+   One set of bubbles, two arrangements: the orbit and the index grid. Sizes
+   come from the real shape of the window, not from "phone" or "desktop". */
 
 const hovered = new Set();
-let phase = 0;       // 0..1 around the ring
-let timeAcc = 0;     // drives the gentle wobble
-let speed = reduceMotion() ? 0 : 1;
-let lastFrame = null;
-const ORBIT_MS = 60000 / 0.85;   // ~70s per lap
+const clamp = (v, lo, hi) => Math.min(Math.max(v, lo), hi);
+const lerp  = (a, b, t) => a + (b - a) * t;
+const easeInOut = (t) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
+const easeOut   = (t) => 1 - (1 - t) ** 4;
 
-let geo = null;      // cached layout for the current window size
+const ORBIT_MS = 60000 / 0.85;   // ~70s per lap
+const MAX_LEAD = 0.024;          // most a bubble may run ahead/behind, in laps
+const AIR      = 1.38;           // room per bubble on the ring, in bubble widths
 
 function ellipsePerimeter(a, b) {
   const h = ((a - b) ** 2) / ((a + b) ** 2);
@@ -224,85 +223,280 @@ function buildArcTable(a, b, N = 720) {
   };
 }
 
-function computeGeometry() {
-  const vw = window.innerWidth;
-  const vh = window.innerHeight;
-  const mobile = vw <= 768;
+function orbitLayout(vw, vh) {
   const n = items.length;
-
   const lw = label.offsetWidth / 2;
   const lh = label.offsetHeight / 2;
-  const edge = mobile ? 10 : 16;
-  const top  = mobile ? 58 : 24;        // keep clear of the top bar
+  const phone = vw < 600 && vh > vw;       // upright phone
+  const padX = phone ? 10 : 22;
+  const padY = phone ? 54 : clamp(vh * 0.03, 12, 28);   // upright: clear the top bar
+  const stretch = clamp(Math.max(vw / vh, vh / vw), 1.15, 2.2);
 
-  const radiiFor = (card) => {
+  const ring = (card) => {
     const half = card / 2;
-    const maxA = vw / 2 - half - edge;
-    const maxB = vh / 2 - half - top;
-    const minA = lw + half + 8;
-    const minB = lh + half + 8;
-    let a = maxA * (mobile ? 0.97 : 0.86);
-    let b = maxB * 0.9;
-    if (!mobile) a = Math.min(a, b * 1.5);   // not too stretched on wide screens
-    a = Math.min(Math.max(a, minA), Math.max(maxA, minA));
-    b = Math.min(Math.max(b, minB), Math.max(maxB, minB));
-    return { a, b, maxA: Math.max(maxA, a), maxB: Math.max(maxB, b) };
+    const maxA = vw / 2 - half - padX, maxB = vh / 2 - half - padY;
+    const minA = lw + half - 6,        minB = lh + half + 6;   // stay off the name
+    const wide = vw >= vh;
+    const a = (wide ? Math.min(maxA, maxB * stretch) : maxA) * 0.95;
+    const b = (wide ? maxB : Math.min(maxB, maxA * stretch)) * 0.95;
+    return { half, a: Math.max(a, minA), b: Math.max(b, minB), maxA, maxB, minA, minB,
+             fits: maxA >= minA && maxB >= minB };
   };
 
-  // Shrink cards if there's too much work to fit on one ring.
-  const base = mobile ? 92 : Math.min(180, Math.max(130, Math.min(vw, vh) * 0.2));
-  const floor = mobile ? 64 : 110;
-  let card = base;
-  let r = radiiFor(card);
-  for (let k = 0; k < 3; k++) {
-    const fit = ellipsePerimeter(r.a, r.b) / (n * 1.18);
-    if (fit >= card) break;
-    card = Math.max(floor, Math.floor(fit));
-    r = radiiFor(card);
-  }
+  // The biggest bubbles this window can hold without crowding.
+  let card = Math.round(clamp(Math.sqrt(vw * vh) * 0.19, 84, 300));
+  const air = AIR + 0.09 * (stretch - 1.15);   // flatter rings pinch at the ends
+  let g = ring(card);
+  while (card > 48 && !(g.fits && ellipsePerimeter(g.a, g.b) / n >= card * air)) g = ring(--card);
 
-  scene.style.setProperty("--card", card + "px");
-  return { vw, vh, mobile, card, ...r, arc: buildArcTable(r.a, r.b) };
+  // How far each bubble may wander from its place. Along the ring it's capped
+  // by the free space (neighbors never touch) and by MAX_LEAD (never backwards).
+  const perimeter = ellipsePerimeter(g.a, g.b);
+  const lead = Math.min(MAX_LEAD, (Math.max(0, perimeter / n - card) * 0.2) / perimeter);
+  const band = (base, max, min) => {
+    const reach = Math.min(base * 0.14, card * 0.3);
+    const hi = Math.max(Math.min(max, base + reach), min);
+    const lo = Math.min(hi, Math.max(min, base - reach));
+    return { mid: (hi + lo) / 2, amp: (hi - lo) / 2 };
+  };
+  return { card, lead, perimeter, bandA: band(g.a, g.maxA, g.minA), bandB: band(g.b, g.maxB, g.minB), arc: buildArcTable(g.a, g.b) };
+}
+
+function gridLayout(vw, vh) {
+  const n = items.length;
+  const narrow = vw < 600 && vh > vw;
+  const gapX = narrow ? 16 : clamp(vw * 0.026, 20, 40);
+  const textH = 50, gapY = narrow ? 26 : 34;
+  const width = Math.min(vw - (narrow ? 40 : 96), 1080);
+  const cols = Math.min(n, narrow ? 2 : 4);
+  const size = Math.min(250, Math.floor((width - gapX * (cols - 1)) / cols));
+  const rows = Math.ceil(n / cols);
+  const height = rows * (size + textH) + (rows - 1) * gapY;
+  const barH = 76;
+  const top = Math.max(barH, (vh - height) / 2 + 12);   // centered when it all fits
+  const cells = items.map((_, i) => {
+    const row = Math.floor(i / cols);
+    const inRow = Math.min(cols, n - row * cols);       // center a short last row
+    const rowW = inRow * size + (inRow - 1) * gapX;
+    return {
+      x: (vw - rowW) / 2 + (i % cols) * (size + gapX) + size / 2,
+      y: top + row * (size + textH + gapY) + size / 2,
+    };
+  });
+  return { cells, size, radius: Math.round(size * 0.11), height: top + height + 40 };
+}
+
+let geo = null;
+function computeGeometry() {
+  const vw = scene.clientWidth, vh = window.innerHeight;
+  return { vw, vh, orbit: orbitLayout(vw, vh), grid: gridLayout(vw, vh) };
+}
+
+/* ---------- Motion ----------
+   Every bubble gets its own slow, never-quite-repeating rhythm (two
+   out-of-step waves), so they bunch, spread, float in and float out
+   independently while the whole ring keeps turning clockwise. */
+
+const drifts = items.map((_, i) => {
+  const rnd = (k) => { const v = Math.sin((i + 1) * 12.9898 + k * 78.233) * 43758.5453; return v - Math.floor(v); };
+  const wave = (k, slow, fast) => {
+    const TAU = Math.PI * 2;
+    const w1 = TAU / (slow * (0.85 + 0.3 * rnd(k)));
+    const w2 = TAU / (fast * (0.85 + 0.3 * rnd(k + 1)));
+    const p1 = TAU * rnd(k + 2), p2 = TAU * rnd(k + 3);
+    return (t) => 0.62 * Math.sin(w1 * t + p1) + 0.38 * Math.sin(w2 * t + p2);
+  };
+  return {
+    lead:  wave(1, 26000, 16000),   // ahead of / behind its place
+    inOut: wave(5, 21000, 12500),   // toward / away from the center
+    tilt:  wave(9, 17000, 10500),   // keeps the in-out from feeling mechanical
+  };
+});
+
+// Offset from the center of the screen.
+function orbitPosition(i, ph, t, o) {
+  const d = drifts[i];
+  const u = (((i / items.length + ph + o.lead * d.lead(t)) % 1) + 1) % 1;
+  const theta = o.arc(u);
+  const r = d.inOut(t), k = d.tilt(t);
+  return {
+    x: Math.cos(theta) * (o.bandA.mid + o.bandA.amp * (0.7 * r + 0.3 * k)),
+    y: Math.sin(theta) * (o.bandB.mid + o.bandB.amp * (0.7 * r - 0.3 * k)),
+  };
+}
+
+let phase = 0;       // 0..1 around the ring
+let timeAcc = 0;     // drives each bubble's drift
+let speed = 0;       // eases up to 1, down to 0 when paused
+let lastFrame = null;
+let introStart = null;
+const INTRO_MS = 1500, INTRO_STAGGER = 70;
+
+// Per-bubble state. mix: 0 = orbit, 1 = index. glide: leftover distance after
+// the window changes shape, eased away so rotating a phone never snaps.
+const bodies = items.map(() => ({ mix: 0, x: 0, y: 0, px: 0, py: 0, size: 0, glide: { x: 0, y: 0, size: 0 } }));
+const morph = { from: items.map(() => 0), to: 0, start: 0 };
+let gridShift = 0;   // how far the index was scrolled when it was closed
+const MORPH_MS = 760, MORPH_STAGGER = 24;
+
+/* Grab anywhere and spin: the ring follows the pointer, coasts with whatever
+   speed it was let go at, then eases back into its own clockwise drift. */
+// Letting go keeps the hand's speed, then two kinds of friction ease it out: DRAG
+// tames hard flicks early, GLIDE_MS gives every release a long, soft landing.
+const MAX_FLICK = 0.0006;   // laps per ms
+const GLIDE_MS = 1100, DRAG = 3;
+const spin = { held: false, dragging: false, id: null, x: 0, y: 0, t: 0, v: 0, blockClick: false };
+const pointer = { x: 0, y: 0, on: false, sx: 0, sy: 0 };   // sx/sy: smoothed lean
+
+scene.addEventListener("pointerdown", (e) => {
+  spin.blockClick = false;
+  if (indexOpen || lb.open || !e.isPrimary || e.button !== 0) return;
+  Object.assign(spin, { held: true, dragging: false, id: e.pointerId, x: e.clientX, y: e.clientY, t: e.timeStamp });
+});
+scene.addEventListener("pointermove", (e) => {
+  if (!spin.held || e.pointerId !== spin.id) return;
+  if (!spin.dragging) {
+    if (Math.hypot(e.clientX - spin.x, e.clientY - spin.y) < 7) return;
+    spin.dragging = spin.blockClick = true;
+    spin.v = 0;
+    spin.x = e.clientX; spin.y = e.clientY;
+    spin.t = e.timeStamp;
+    scene.setPointerCapture(e.pointerId);
+    document.body.classList.add("spinning");
+    return;
+  }
+  // Only movement *around* the center turns the ring, measured as distance along
+  // it, so a bubble keeps pace with the pointer. Close to the center it fades to
+  // nothing, where a tiny move would otherwise whip the whole ring around.
+  const rx = e.clientX - window.innerWidth / 2, ry = e.clientY - window.innerHeight / 2;
+  const r = Math.hypot(rx, ry) || 1;
+  const along = (rx * (e.clientY - spin.y) - ry * (e.clientX - spin.x)) / r;
+  const reach = Math.min(geo.orbit.bandA.mid, geo.orbit.bandB.mid) * 0.8;
+  const d = (along / geo.orbit.perimeter) * Math.min(1, (r / reach) ** 2);
+  const dt = Math.max(8, e.timeStamp - spin.t);
+  phase = (phase + d + 1) % 1;
+  spin.v = lerp(spin.v, d / dt, 1 - Math.exp(-dt / 60));
+  spin.x = e.clientX; spin.y = e.clientY;
+  spin.t = e.timeStamp;
+});
+function releaseSpin(e) {
+  if (!spin.held || e.pointerId !== spin.id) return;
+  if (spin.dragging) {
+    // The longer the pointer rested before letting go, the less it carries on.
+    spin.v = reduceMotion() ? 0 : spin.v * Math.exp(-Math.max(0, e.timeStamp - spin.t - 30) / 70);
+    spin.v = clamp(spin.v, -MAX_FLICK, MAX_FLICK);
+  }
+  spin.held = spin.dragging = false;
+  document.body.classList.remove("spinning");
+}
+scene.addEventListener("pointerup", releaseSpin);
+scene.addEventListener("pointercancel", releaseSpin);
+// Letting go of a spin on top of a bubble shouldn't open it.
+scene.addEventListener("click", (e) => {
+  if (spin.blockClick) { e.stopPropagation(); e.preventDefault(); spin.blockClick = false; }
+}, true);
+
+// On touch screens nothing drags the page itself: only the index (and the About
+// card, if a tiny screen ever needs it) may scroll. Pinch-zoom still works.
+document.addEventListener("touchmove", (e) => {
+  if (e.touches.length > 1 || (window.visualViewport && window.visualViewport.scale > 1.01)) return;
+  if (e.target === lbVideo) return;   // the video's own scrubber
+  const box = panelOpen ? infoPanel : indexOpen && !lb.open ? scene : null;
+  if (box && box.contains(e.target) && box.scrollHeight > box.clientHeight) return;
+  if (e.cancelable) e.preventDefault();
+}, { passive: false });
+
+if (finePointer) {
+  document.addEventListener("pointermove", (e) => { if (e.pointerType !== "mouse") return; pointer.x = e.clientX; pointer.y = e.clientY; pointer.on = true; });
+  document.documentElement.addEventListener("mouseleave", () => { pointer.on = false; });
 }
 
 function animate(ts) {
   const delta = lastFrame == null ? 0 : Math.min(ts - lastFrame, 100);
   lastFrame = ts;
-  if (!geo || geo.vw !== window.innerWidth || geo.vh !== window.innerHeight) geo = computeGeometry();
+  if (introStart == null) introStart = ts;
 
-  const paused = hovered.size > 0 || lb.open || lb.closing || indexOpen || document.hidden || reduceMotion();
-  const target = paused ? 0 : 1;
-  speed += (target - speed) * (reduceMotion() ? 1 : 0.035);
-  phase   = (phase + (delta * speed) / ORBIT_MS) % 1;
+  let reshaped = false;
+  if (!geo || geo.vh !== window.innerHeight || geo.vw !== scene.clientWidth) {
+    reshaped = !!geo;
+    geo = computeGeometry();
+    spacer.style.height = geo.grid.height + "px";
+  }
+
+  const { vw, vh, orbit, grid } = geo;
+  const still = reduceMotion();
+  const paused = (hovered.size > 0 && Math.abs(spin.v) < 0.00004) || spin.dragging || lb.open || lb.closing || indexOpen || still;
+  speed = still ? 0 : speed + ((paused ? 0 : 1) - speed) * (1 - Math.exp(-delta / 420));
+  phase = (phase + (delta * speed) / ORBIT_MS) % 1;
+  if (!spin.dragging && spin.v) {
+    phase = (phase + spin.v * delta + 1) % 1;
+    spin.v *= Math.exp(-delta * (1 / GLIDE_MS + DRAG * Math.abs(spin.v)));
+    if (Math.abs(spin.v) < 1e-7) spin.v = 0;
+  }
   timeAcc += delta * speed;
 
-  const n = items.length;
-  const { a, b, maxA, maxB, card, mobile } = geo;
-  const wobbleAmt = mobile ? 0.03 : 0.06;
-  const half = card / 2;
-  const lr = label.getBoundingClientRect();
-  let under = false;
+  // The whole ring leans a little toward the cursor.
+  const lean = pointer.on && !still && !lb.open && !panelOpen;
+  const ease = 1 - Math.exp(-delta / 260);
+  pointer.sx += ((lean ? clamp(pointer.x / vw, 0, 1) - 0.5 : 0) - pointer.sx) * ease;
+  pointer.sy += ((lean ? clamp(pointer.y / vh, 0, 1) - 0.5 : 0) - pointer.sy) * ease;
+  let focus = -1;
+  if (!indexOpen && !spin.dragging && !still) focus = orbs.findIndex((o) => hovered.has(o));
 
-  for (let i = 0; i < n; i++) {
-    const theta = geo.arc(((i / n) + phase) % 1);
-    const wob   = 1 + wobbleAmt * Math.sin(timeAcc * 0.000238 + i * 1.7);
-    const drift = (mobile ? 0.02 : 0.04) * Math.sin(timeAcc * 0.0004335 + i * 2.4);
-    const ra = Math.min(a * wob, maxA);
-    const rb = Math.min(b * wob, maxB - b * Math.abs(drift));
-    const x = Math.cos(theta) * ra;
-    const y = Math.sin(theta) * rb + drift * rb;
-    orbs[i].style.transform = `translate(calc(-50% + ${x.toFixed(2)}px), calc(-50% + ${y.toFixed(2)}px))`;
+  const settle = Math.exp(-delta / 150);
 
-    if (!under) {
-      const cx = geo.vw / 2 + x, cy = geo.vh / 2 + y;
-      under = cx - half < lr.right && cx + half > lr.left && cy - half < lr.bottom && cy + half > lr.top;
+  for (let i = 0; i < bodies.length; i++) {
+    const b = bodies[i];
+
+    const mt = still ? 1 : clamp((ts - morph.start - i * MORPH_STAGGER) / MORPH_MS, 0, 1);
+    b.mix = lerp(morph.from[i], morph.to, easeInOut(mt));
+
+    const it = still ? 1 : clamp((ts - introStart - 150 - i * INTRO_STAGGER) / INTRO_MS, 0, 1);
+    const intro = easeOut(it);
+
+    const p = orbitPosition(i, phase, timeAcc, orbit);
+    const cell = grid.cells[i];
+    const spread = 0.35 + 0.65 * intro;            // bloom out from the name
+    let x = lerp(vw / 2 + p.x * spread, cell.x, b.mix);
+    let y = lerp(vh / 2 + p.y * spread, cell.y - gridShift, b.mix);
+    let size = lerp(orbit.card, grid.size, b.mix);
+
+    if (reshaped && !still) {
+      b.glide.x = b.x - x; b.glide.y = b.y - y; b.glide.size = b.size - size;
+    } else {
+      b.glide.x *= settle; b.glide.y *= settle; b.glide.size *= settle;
     }
+    x += b.glide.x; y += b.glide.y; size += b.glide.size;
+
+    // Neighbors make room for the bubble you're pointing at.
+    let px = 0, py = 0;
+    if (focus >= 0 && focus !== i) {
+      const dx = b.x - bodies[focus].x, dy = b.y - bodies[focus].y;
+      const dist = Math.hypot(dx, dy) || 1;
+      const push = size * 0.13 * Math.exp(-Math.max(0, dist - size) / (size * 0.9));
+      px = (dx / dist) * push; py = (dy / dist) * push;
+    }
+    b.px += (px - b.px) * ease;
+    b.py += (py - b.py) * ease;
+    const depth = (14 + 6 * Math.sin(i * 2.4)) * Math.min(1, orbit.card / 200) * (1 - b.mix);   // each at its own depth
+    b.x = x; b.y = y;
+
+    const el = orbs[i];
+    if (Math.abs(size - b.size) > 0.01) {
+      b.size = size;
+      el.style.width = el.style.height = size.toFixed(2) + "px";
+    }
+    const radius = lerp(size / 2, grid.radius, b.mix).toFixed(1) + "px";
+    if (radius !== b.radius) { b.radius = radius; el.style.borderRadius = radius; }
+    const scale = 0.55 + 0.45 * intro;
+    el.style.transform =
+      `translate3d(${(x + b.px + pointer.sx * depth - size / 2).toFixed(2)}px, ${(y + b.py + pointer.sy * depth - size / 2).toFixed(2)}px, 0)` + (scale < 1 ? ` scale(${scale.toFixed(4)})` : "");
+    if (b.intro !== intro) { b.intro = intro; el.style.opacity = Math.min(1, it * 3.2).toFixed(3); }
   }
-  label.classList.toggle("media-under", under);
   requestAnimationFrame(animate);
 }
 requestAnimationFrame(animate);
-window.addEventListener("resize", () => { geo = null; });
+document.fonts?.ready.then(() => { geo = null; });   // the name's width changes with the font
 
 /* ---------- Preview playback ---------- */
 
@@ -311,7 +505,7 @@ function previewVideos() {
 }
 function pausePreviews() { previewVideos().forEach((v) => v.pause()); }
 function resumePreviews() {
-  if (reduceMotion() || saveData || indexOpen || lb.open || document.hidden) return;
+  if (reduceMotion() || saveData || lb.open || document.hidden) return;
   previewVideos().forEach((v) => v.play().catch(() => {}));
 }
 document.addEventListener("visibilitychange", () => (document.hidden ? pausePreviews() : resumePreviews()));
@@ -319,29 +513,26 @@ motionQuery.addEventListener?.("change", () => (reduceMotion() ? pausePreviews()
 
 /* ---------- Lightbox ---------- */
 
-const lb = { open: false, closing: false, busy: false, index: -1, mode: "orbit", settleTimer: null, closeTimer: null };
+const lb = { open: false, closing: false, busy: false, pushed: false, index: -1, settleTimer: null, closeTimer: null };
 
-function sourceEl(i, mode) { return mode === "index" ? tiles[i] : orbs[i]; }
-function sourceCard(i, mode) { return sourceEl(i, mode).querySelector(".media-card"); }
-// Orbit cards are circles; index tiles are rounded squares. The lightbox grows
-// out of (and shrinks back into) whichever shape it was opened from.
-function sourceRadius(i, mode) {
-  return mode === "index" ? getComputedStyle(sourceCard(i, mode)).borderRadius : "50%";
-}
+const sourceCard = (i) => orbs[i].querySelector(".media-card");
+// The lightbox grows out of, and shrinks back into, the bubble's current shape
+// (circle in the orbit, rounded square in the index).
+const sourceRadius = (i) => getComputedStyle(sourceCard(i)).borderRadius;
 
 function fitRect(item) {
   const vw = window.innerWidth, vh = window.innerHeight;
-  const mobile = vw <= 768;
-  const topSpace    = mobile ? 64 : 72;
-  const bottomSpace = mobile ? 104 : 112;
-  const side        = mobile ? 12 : 72;
+  const short = vh < 520, narrow = vw < 600;
+  const top    = short ? 14 : narrow ? 66 : 64;
+  const bottom = short ? 58 : 100;
+  const side   = short ? 76 : narrow ? 12 : 72;
   const maxW = vw - side * 2;
-  const maxH = Math.max(120, vh - topSpace - bottomSpace);
+  const maxH = Math.max(120, vh - top - bottom);
   const s = Math.min(maxW / item.w, maxH / item.h);
   const width = Math.round(item.w * s), height = Math.round(item.h * s);
   return {
     left: Math.round((vw - width) / 2),
-    top: Math.round(topSpace + (maxH - height) / 2),
+    top: Math.round(top + (maxH - height) / 2),
     width, height,
   };
 }
@@ -355,15 +546,15 @@ function setRect(el, r) {
 
 function transitionRect(el, rect, radius, duration) {
   el.style.transition = duration
-    ? ["left", "top", "width", "height"].map((p) => `${p} ${duration}ms ${EASE_IN_OUT}`)
-        .concat(`border-radius ${Math.round(duration * 0.85)}ms ${EASE_IN_OUT}`).join(", ")
+    ? ["left", "top", "width", "height"].map((p) => `${p} ${duration}ms ${EASE_LIGHTBOX}`)
+        .concat(`border-radius ${Math.round(duration * 0.85)}ms ${EASE_LIGHTBOX}`).join(", ")
     : "none";
   setRect(el, rect);
   el.style.borderRadius = radius;
 }
 
 function placeCaption(rect) {
-  lbCaption.style.top = rect.top + rect.height + 14 + "px";
+  lbCaption.style.top = rect.top + rect.height + (window.innerHeight < 520 ? 7 : 16) + "px";
 }
 
 function fillCaption(item) {
@@ -373,6 +564,7 @@ function fillCaption(item) {
 
 function loadMedia(item) {
   lbVideo.pause();
+  lbMedia.style.backgroundImage = `url("${item.kind === "video" ? item.poster : item.thumb}")`;
   if (item.kind === "video") {
     lbImage.classList.remove("active");
     lbImage.removeAttribute("src");
@@ -401,12 +593,11 @@ function playLightboxVideo() {
   lbVideo.play().catch(() => { lbVideo.muted = true; lbVideo.play().catch(() => {}); });
 }
 
-function openLightbox(i, mode) {
+function openLightbox(i) {
   if (lb.open || lb.closing) return;
   const item = items[i];
   lb.open = true;
   lb.index = i;
-  lb.mode = mode;
   clearTimeout(lb.settleTimer);
 
   pausePreviews();
@@ -414,14 +605,14 @@ function openLightbox(i, mode) {
   loadMedia(item);
   fillCaption(item);
 
-  const from = sourceCard(i, mode).getBoundingClientRect();
+  const from = sourceCard(i).getBoundingClientRect();
   const to = fitRect(item);
   placeCaption(to);
 
   lightbox.hidden = false;
   lightbox.classList.remove("settled", "open");
-  transitionRect(lbMedia, from, sourceRadius(i, mode), 0);
-  sourceCard(i, mode).style.opacity = "0";
+  transitionRect(lbMedia, from, sourceRadius(i), 0);
+  sourceCard(i).style.opacity = "0";
   document.body.classList.add("lb-open");
   void lbMedia.offsetWidth; // commit start position
 
@@ -432,10 +623,19 @@ function openLightbox(i, mode) {
   lb.settleTimer = setTimeout(() => {
     lightbox.classList.add("settled");
     playLightboxVideo();
+    warmNeighbors();
   }, dur);
 
   lbClose.focus({ preventScroll: true });
-  history.replaceState(null, "", "#" + item.id);
+  // A history entry, so a phone's Back button closes the piece, not the site.
+  lb.pushed = location.hash.slice(1) !== item.id;
+  if (lb.pushed) history.pushState(null, "", "#" + item.id);
+}
+
+function warmNeighbors() {
+  const n = items.length;
+  warm(items[(lb.index + 1) % n]);
+  warm(items[(lb.index + n - 1) % n]);
 }
 
 function closeLightbox() {
@@ -445,12 +645,18 @@ function closeLightbox() {
   clearTimeout(lb.settleTimer);
   lbVideo.pause();
 
-  const card = sourceCard(lb.index, lb.mode);
-  const returnTo = sourceEl(lb.index, lb.mode);
+  const card = sourceCard(lb.index);
+  const returnTo = orbs[lb.index];
+  if (indexOpen) {   // after browsing, land on a tile that's on screen
+    const cell = geo.grid.cells[lb.index], half = geo.grid.size / 2;
+    const topEdge = cell.y - half - 80, bottomEdge = cell.y + half + 70 - window.innerHeight;
+    if (scene.scrollTop > topEdge) scene.scrollTop = topEdge;
+    else if (scene.scrollTop < bottomEdge) scene.scrollTop = bottomEdge;
+  }
   lightbox.classList.remove("settled", "open");
 
   const dur = ms(500);
-  transitionRect(lbMedia, card.getBoundingClientRect(), sourceRadius(lb.index, lb.mode), dur);
+  transitionRect(lbMedia, card.getBoundingClientRect(), sourceRadius(lb.index), dur);
 
   clearTimeout(lb.closeTimer);
   lb.closeTimer = setTimeout(() => {
@@ -460,46 +666,53 @@ function closeLightbox() {
     lbVideo.removeAttribute("src");
     lbVideo.load();
     lbImage.removeAttribute("src");
-    lbMedia.classList.remove("swap");
     document.body.classList.remove("lb-open");
     lb.closing = false;
     resumePreviews();
     returnTo.focus({ preventScroll: true });
   }, dur + 20);
 
-  history.replaceState(null, "", location.pathname + location.search);
+  if (lb.pushed) { lb.pushed = false; history.back(); }
+  else if (location.hash) history.replaceState(null, "", location.pathname + location.search);
 }
+window.addEventListener("popstate", () => {
+  if (lb.open) { lb.pushed = false; closeLightbox(); }
+});
 
 function step(dir) {
-  if (!lb.open || lb.busy) return;
+  if (!lb.open || lb.busy || !lightbox.classList.contains("settled")) return;
   lb.busy = true;
   const next = (lb.index + dir + items.length) % items.length;
-  const fade = ms(180);
+  const slide = reduceMotion() ? 0 : 36 * dir;
 
   lightbox.classList.remove("settled");
-  lbMedia.classList.add("swap");
+  const out = lbMedia.animate(
+    [{ opacity: 1, transform: "none" }, { opacity: 0, transform: `translateX(${-slide}px)` }],
+    { duration: ms(170), easing: "ease-in", fill: "forwards" });
 
   setTimeout(() => {
-    if (!lb.open) { lb.busy = false; return; }   // closed mid-switch
-    sourceCard(lb.index, lb.mode).style.opacity = "";
+    lb.busy = false;
+    if (!lb.open) { out.cancel(); return; }   // closed mid-switch
+    sourceCard(lb.index).style.opacity = "";
     lb.index = next;
     const item = items[next];
-    sourceCard(next, lb.mode).style.opacity = "0";
+    sourceCard(next).style.opacity = "0";
 
     loadMedia(item);
     fillCaption(item);
     const r = fitRect(item);
     transitionRect(lbMedia, r, "10px", 0);
     placeCaption(r);
-    void lbMedia.offsetWidth;
 
-    lbMedia.style.transition = `opacity ${fade}ms ease`;
-    lbMedia.classList.remove("swap");
+    out.cancel();
+    lbMedia.animate(
+      [{ opacity: 0, transform: `translateX(${slide}px)` }, { opacity: 1, transform: "none" }],
+      { duration: ms(340), easing: "cubic-bezier(0.22, 1, 0.36, 1)" });
     lightbox.classList.add("settled");
     playLightboxVideo();
+    warmNeighbors();
     history.replaceState(null, "", "#" + item.id);
-    setTimeout(() => { lb.busy = false; }, fade);
-  }, fade);
+  }, ms(170));
 }
 
 lbClose.addEventListener("click", closeLightbox);
@@ -538,165 +751,81 @@ window.addEventListener("resize", () => {
   }, { passive: true });
 })();
 
-/* ---------- Index view ---------- */
+/* ---------- Index: the bubbles glide into a grid, and back ---------- */
 
 let indexOpen = false;
+const spacer = $("sceneSpacer");
 
+let nameTimer = null;
 function setIndex(open) {
   if (open === indexOpen) return;
   indexOpen = open;
-  indexView.hidden = !open;
+  hovered.clear();
+  spin.v = 0;
+  morph.from = bodies.map((b) => b.mix);
+  morph.to = open ? 1 : 0;
+  morph.start = performance.now();
+  // Leaving a scrolled index: hold the bubbles where they are, then glide home.
+  gridShift = open ? 0 : scene.scrollTop;
+  scene.scrollTop = 0;
   document.body.classList.toggle("index-open", open);
-  indexToggle.setAttribute("aria-pressed", String(open));
-  indexToggle.textContent = open ? "close index" : "index";
-  if (open) {
-    pausePreviews();
-    indexView.scrollTop = 0;
-    tiles[0].focus({ preventScroll: true });
-  } else {
-    resumePreviews();
-  }
+  // The name waits for the bubbles to clear the middle before it comes back.
+  clearTimeout(nameTimer);
+  document.body.classList.toggle("name-waiting", !open);
+  if (!open) nameTimer = setTimeout(() => document.body.classList.remove("name-waiting"), ms(MORPH_MS));
+  indexToggle.textContent = open ? "orbit" : "index";
+  indexToggle.setAttribute("aria-label", open ? "Back to the orbit" : "Index of all work");
 }
 indexToggle.addEventListener("click", () => setIndex(!indexOpen));
 
-/* ---------- About panel (grows out of the center label) ---------- */
+/* ---------- About ----------
+   The card is always laid out at its final size. Opening only uncovers it,
+   from the exact outline of the name outward, so nothing stretches or rewraps.
+   All the timing lives in style.css (.info-panel). */
 
 let panelOpen = false;
-let panelTimer = null;
 let panelOpener = null;
 
-function panelTargetRect() {
-  const vw = window.innerWidth, vh = window.innerHeight;
-  const mobile = vw <= 768;
-  const width = Math.min(vw * (mobile ? 0.92 : 0.82), 460);
-
-  // Measure the content at its final width so the card fits it exactly.
-  infoPanel.hidden = false;
-  infoPanel.style.transition = "none";
-  infoPanel.style.visibility = "hidden";
-  infoPanel.style.width = width + "px";
-  infoPanel.style.height = "auto";
-  const natural = infoContent.scrollHeight;
-  infoPanel.style.visibility = "";
-
-  const height = Math.min(natural, vh * 0.9);
-  return { left: (vw - width) / 2, top: (vh - height) / 2, width, height, scrolls: natural > height };
+function traceLabel() {
+  const px = (n) => Math.max(0, n) + "px";
+  infoPanel.style.setProperty("--cut-y", px((infoPanel.offsetHeight - label.offsetHeight) / 2));
+  infoPanel.style.setProperty("--cut-x", px((infoPanel.offsetWidth - label.offsetWidth) / 2));
+  infoPanel.style.setProperty("--cut-r", label.offsetHeight / 2 + "px");
 }
 
 function openInfoPanel(opener) {
-  if (panelOpen) return;
-  if (lb.open) closeLightbox();
+  if (panelOpen || lb.open) return;
   panelOpen = true;
   panelOpener = opener || label;
-  clearTimeout(panelTimer);
-
-  const from = label.getBoundingClientRect();
-  const to = panelTargetRect();
-
-  label.style.pointerEvents = "none";
-  label.style.opacity = "0";
-  infoContent.style.transition = "";
-  infoContent.classList.remove("visible");
-  infoPanel.style.overflowY = "hidden";
-
-  // Start as an exact copy of the label pill (same corners, same shadow)
-  infoPanel.style.transition = "none";
-  setRect(infoPanel, from);
-  infoPanel.style.borderRadius = from.height / 2 + "px";
-  infoPanel.style.boxShadow = LABEL_SHADOW;
-  infoPanel.style.opacity = "1";
-  void infoPanel.offsetWidth;
-
-  requestAnimationFrame(() => infoOverlay.classList.add("active"));
-
-  const dur = ms(550);
-  infoPanel.style.transition = dur
-    ? ["left", "top", "width", "height", "border-radius", "box-shadow"]
-        .map((p) => `${p} ${dur}ms ${EASE_PANEL}`).join(", ")
-    : "none";
-  setRect(infoPanel, to);
-  infoPanel.style.borderRadius = "20px";
-  infoPanel.style.boxShadow = PANEL_SHADOW;
-
-  panelTimer = setTimeout(() => {
-    if (!panelOpen) return;
-    infoContent.classList.add("visible");
-    if (to.scrolls) infoPanel.style.overflowY = "auto";
-  }, Math.max(0, dur - 80));
-
+  traceLabel();
+  infoPanel.scrollTop = 0;
+  void infoPanel.offsetWidth;   // commit the starting outline
+  infoPanel.inert = false;
+  infoPanel.classList.add("open");
+  infoOverlay.classList.add("active");
   panelClose.focus({ preventScroll: true });
 }
 
 function closeInfoPanel() {
   if (!panelOpen) return;
   panelOpen = false;
-  clearTimeout(panelTimer);
-
-  // 1. Fade the text out quickly first, so it never squashes or rewraps
-  //    while the card shrinks.
-  const fade = ms(120);
-  infoContent.style.transition = `opacity ${fade}ms ease`;
-  infoContent.classList.remove("visible");
+  traceLabel();
+  infoPanel.classList.remove("open");
   infoOverlay.classList.remove("active");
-  infoPanel.style.overflowY = "hidden";
-
-  // 2. Shrink back into the label with a soft ease-out. Corners and shadow
-  //    ease to the label's exact values, and near the end the card fades
-  //    while the label fades in underneath, so there's no hard swap.
-  const dur = ms(600);
-  const crossfade = ms(220);
-  panelTimer = setTimeout(() => {
-    infoPanel.scrollTop = 0;
-    const to = label.getBoundingClientRect();
-    infoPanel.style.transition = dur
-      ? ["left", "top", "width", "height", "border-radius", "box-shadow"]
-          .map((p) => `${p} ${dur}ms ${EASE_SETTLE}`)
-          .concat(`opacity ${crossfade}ms ease ${dur - crossfade}ms`).join(", ")
-      : "none";
-    setRect(infoPanel, to);
-    infoPanel.style.borderRadius = to.height / 2 + "px";
-    infoPanel.style.boxShadow = LABEL_SHADOW;
-    infoPanel.style.opacity = "0";
-
-    panelTimer = setTimeout(() => {
-      label.style.opacity = "";
-      label.style.pointerEvents = "";
-
-      panelTimer = setTimeout(() => {
-        infoPanel.hidden = true;
-        infoPanel.removeAttribute("style");
-        infoContent.style.transition = "";
-        (panelOpener || label).focus({ preventScroll: true });
-      }, crossfade + 20);
-    }, dur - crossfade);
-  }, fade);
+  (panelOpener || label).focus({ preventScroll: true });
+  infoPanel.inert = true;
 }
 
 label.addEventListener("click", () => openInfoPanel(label));
-aboutLink.addEventListener("click", () => {
-  if (indexOpen) setIndex(false);
-  openInfoPanel(aboutLink);
-});
+aboutLink.addEventListener("click", () => openInfoPanel(aboutLink));
 infoOverlay.addEventListener("click", closeInfoPanel);
 panelClose.addEventListener("click", closeInfoPanel);
-window.addEventListener("resize", () => {
-  if (!panelOpen) return;
-  const r = panelTargetRect();
-  infoPanel.style.transition = "none";
-  setRect(infoPanel, r);
-  infoPanel.style.overflowY = r.scrolls ? "auto" : "hidden";
-});
 
 // Copy email
-let toastTimer = null;
-function showToast(text) {
-  toast.textContent = text;
-  toast.classList.add("show");
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => toast.classList.remove("show"), 1800);
-}
+let copyTimer = null;
 $("copyEmail").addEventListener("click", async (e) => {
-  const email = e.currentTarget.dataset.email;
+  const btn = e.currentTarget;
+  const email = btn.dataset.email;
   try {
     await navigator.clipboard.writeText(email);
   } catch {
@@ -704,14 +833,15 @@ $("copyEmail").addEventListener("click", async (e) => {
     ta.value = email;
     ta.style.position = "fixed";
     ta.style.opacity = "0";
-    document.body.appendChild(ta);
+    infoPanel.appendChild(ta);
     ta.select();
     document.execCommand("copy");
     ta.remove();
+    btn.focus({ preventScroll: true });
   }
-  e.currentTarget.textContent = "Copied";
-  showToast("Email copied");
-  setTimeout(() => { e.currentTarget.textContent = "Copy"; }, 1800);
+  btn.textContent = "Copied";
+  clearTimeout(copyTimer);
+  copyTimer = setTimeout(() => { btn.textContent = "Copy"; }, 1800);
 });
 
 /* ---------- Keyboard ---------- */
@@ -742,12 +872,12 @@ document.addEventListener("keydown", (e) => {
   if (indexOpen && e.key === "Escape") setIndex(false);
 });
 
-/* ---------- Deep links: shotbynoahc.com/#kyoto opens that piece ---------- */
+/* ---------- Deep links: yoursite.com/#nyc opens that piece ---------- */
 
 window.addEventListener("load", () => {
   const id = decodeURIComponent(location.hash.slice(1));
   const i = items.findIndex((it) => it.id === id);
-  if (i >= 0) setTimeout(() => openLightbox(i, "orbit"), 600);
+  if (i >= 0) setTimeout(() => openLightbox(i), ms(1700));
 });
 
 /* ---------- Custom cursor (mouse only) ---------- */
@@ -757,11 +887,12 @@ window.addEventListener("load", () => {
   const blob = $("cursorBlob");
   document.body.classList.add("has-blob");
 
-  let mx = 0, my = 0, bx = 0, by = 0, overVideo = false;
-  const LERP = 0.45;
+  let mx = 0, my = 0, bx = 0, by = 0, overVideo = false, seen = false;
+  let last = performance.now();
 
   document.addEventListener("mousemove", (e) => {
     mx = e.clientX; my = e.clientY;
+    if (!seen) { seen = true; bx = mx; by = my; }   // don't fly in from the corner
     blob.style.opacity = overVideo ? "0" : "1";
   });
   document.documentElement.addEventListener("mouseenter", (e) => { bx = e.clientX; by = e.clientY; });
@@ -773,11 +904,14 @@ window.addEventListener("load", () => {
     overVideo = !!e.target.closest(".lightbox video");
     if (overVideo) blob.style.opacity = "0";
     blob.classList.toggle("expanded", !!e.target.closest(interactive));
+    blob.classList.toggle("on-gray", e.target === infoOverlay);   // inverted gray is still gray
   });
 
   (function tick() {
-    bx += (mx - bx) * LERP;
-    by += (my - by) * LERP;
+    const now = performance.now(), k = 1 - Math.exp(-(now - last) / 28);   // same feel at 60 and 120Hz
+    last = now;
+    bx += (mx - bx) * k;
+    by += (my - by) * k;
     blob.style.transform = `translate(${bx}px, ${by}px) translate(-50%, -50%)`;
     requestAnimationFrame(tick);
   })();
