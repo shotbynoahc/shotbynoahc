@@ -339,52 +339,46 @@ const morph = { from: items.map(() => 0), to: 0, start: 0 };
 let gridShift = 0;   // how far the index was scrolled when it was closed
 const MORPH_MS = 760, MORPH_STAGGER = 24;
 
-/* Grab anywhere and spin: the ring follows the pointer, coasts with whatever
-   speed it was let go at, then eases back into its own clockwise drift. */
-// Letting go keeps the hand's speed, then two kinds of friction ease it out: DRAG
-// tames hard flicks early, GLIDE_MS gives every release a long, soft landing.
-const MAX_FLICK = 0.0006;   // laps per ms
-const GLIDE_MS = 1100, DRAG = 3;
-const spin = { held: false, dragging: false, id: null, x: 0, y: 0, t: 0, v: 0, blockClick: false };
+/* Swipe to float the ring around. The bubbles go as far as the hand does, but
+   they aren't stuck to it: they drift after it with a soft lag and a speed
+   limit, then glide out and settle back into their own clockwise drift. */
+const TOP_SPEED = 0.00022;   // laps per ms (a lap in ~4.5s, however hard the swipe)
+const FOLLOW_MS = 240;       // lag behind the hand while dragging
+const GLIDE_MS  = 850;       // length of the glide after letting go
+const SOFTEN_MS = 110;       // rounds off every start, stop and change of direction
+const spin = { held: false, dragging: false, id: null, x: 0, y: 0, v: 0, pull: 0, blockClick: false };
 const pointer = { x: 0, y: 0, on: false, sx: 0, sy: 0 };   // sx/sy: smoothed lean
 
 scene.addEventListener("pointerdown", (e) => {
   spin.blockClick = false;
   if (indexOpen || lb.open || !e.isPrimary || e.button !== 0) return;
-  Object.assign(spin, { held: true, dragging: false, id: e.pointerId, x: e.clientX, y: e.clientY, t: e.timeStamp });
+  Object.assign(spin, { held: true, dragging: false, id: e.pointerId, x: e.clientX, y: e.clientY });
 });
 scene.addEventListener("pointermove", (e) => {
   if (!spin.held || e.pointerId !== spin.id) return;
   if (!spin.dragging) {
     if (Math.hypot(e.clientX - spin.x, e.clientY - spin.y) < 7) return;
     spin.dragging = spin.blockClick = true;
-    spin.v = 0;
     spin.x = e.clientX; spin.y = e.clientY;
-    spin.t = e.timeStamp;
     scene.setPointerCapture(e.pointerId);
     document.body.classList.add("spinning");
     return;
   }
-  // Only movement *around* the center turns the ring, measured as distance along
-  // it, so a bubble keeps pace with the pointer. Close to the center it fades to
-  // nothing, where a tiny move would otherwise whip the whole ring around.
+  // Only movement *around* the center counts, fading to nothing in the middle.
   const rx = e.clientX - window.innerWidth / 2, ry = e.clientY - window.innerHeight / 2;
   const r = Math.hypot(rx, ry) || 1;
   const along = (rx * (e.clientY - spin.y) - ry * (e.clientX - spin.x)) / r;
   const reach = Math.min(geo.orbit.bandA.mid, geo.orbit.bandB.mid) * 0.8;
-  const d = (along / geo.orbit.perimeter) * Math.min(1, (r / reach) ** 2);
-  const dt = Math.max(8, e.timeStamp - spin.t);
-  phase = (phase + d + 1) % 1;
-  spin.v = lerp(spin.v, d / dt, 1 - Math.exp(-dt / 60));
+  // "pull" is the distance the ring still has to catch up.
+  spin.pull += (along / geo.orbit.perimeter) * Math.min(1, (r / reach) ** 2);
+  spin.pull = clamp(spin.pull, -TOP_SPEED * GLIDE_MS, TOP_SPEED * GLIDE_MS);
   spin.x = e.clientX; spin.y = e.clientY;
-  spin.t = e.timeStamp;
 });
 function releaseSpin(e) {
   if (!spin.held || e.pointerId !== spin.id) return;
-  if (spin.dragging) {
-    // The longer the pointer rested before letting go, the less it carries on.
-    spin.v = reduceMotion() ? 0 : spin.v * Math.exp(-Math.max(0, e.timeStamp - spin.t - 30) / 70);
-    spin.v = clamp(spin.v, -MAX_FLICK, MAX_FLICK);
+  if (spin.dragging) {   // carry on at the current speed, or finish catching up
+    const glide = spin.v * GLIDE_MS;
+    if (glide * spin.pull >= 0 && Math.abs(glide) > Math.abs(spin.pull)) spin.pull = glide;
   }
   spin.held = spin.dragging = false;
   document.body.classList.remove("spinning");
@@ -425,13 +419,17 @@ function animate(ts) {
 
   const { vw, vh, orbit, grid } = geo;
   const still = reduceMotion();
-  const paused = (hovered.size > 0 && Math.abs(spin.v) < 0.00004) || spin.dragging || lb.open || lb.closing || indexOpen || still;
+  // Its own drift steps aside while you move it, so both directions feel the same.
+  const paused = spin.dragging || spin.v < -0.00001 || (hovered.size > 0 && Math.abs(spin.v) < 0.00001) || lb.open || lb.closing || indexOpen || still;
   speed = still ? 0 : speed + ((paused ? 0 : 1) - speed) * (1 - Math.exp(-delta / 420));
   phase = (phase + (delta * speed) / ORBIT_MS) % 1;
-  if (!spin.dragging && spin.v) {
+  if (still || indexOpen || lb.open) spin.pull = spin.v = 0;
+  if (spin.pull || spin.v) {
+    const want = spin.pull / (spin.dragging ? FOLLOW_MS : GLIDE_MS);
+    spin.v += (TOP_SPEED * Math.tanh(want / TOP_SPEED) - spin.v) * (1 - Math.exp(-delta / SOFTEN_MS));
     phase = (phase + spin.v * delta + 1) % 1;
-    spin.v *= Math.exp(-delta * (1 / GLIDE_MS + DRAG * Math.abs(spin.v)));
-    if (Math.abs(spin.v) < 1e-7) spin.v = 0;
+    spin.pull -= spin.v * delta;
+    if (Math.abs(spin.v) < 1e-7 && Math.abs(spin.pull) < 1e-4) spin.v = spin.pull = 0;
   }
   timeAcc += delta * speed;
 
@@ -761,7 +759,6 @@ function setIndex(open) {
   if (open === indexOpen) return;
   indexOpen = open;
   hovered.clear();
-  spin.v = 0;
   morph.from = bodies.map((b) => b.mix);
   morph.to = open ? 1 : 0;
   morph.start = performance.now();
